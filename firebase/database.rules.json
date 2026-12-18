@@ -1,0 +1,79 @@
+// Realtime Database security rules — Bergen NJ records app
+//
+// Deny by default. Nothing is readable or writable unless a rule below allows it,
+// and every one of those rules requires the signed-in user's email to appear under
+// /users — the allowlist that only an admin can change.
+//
+// Creating a Firebase account therefore grants nothing. A stranger who finds this
+// repository, copies the config out of docs/index.html and signs up gets an account
+// that reads no records, sees no user list and writes nothing.
+//
+// Email keys: lower-cased, dots turned into commas, because a Realtime Database key
+// cannot contain . $ # [ ] or /. The app does the same in emailKey().
+//
+// Repeated expression, written out in full each time because these rules have no
+// functions:
+//   ME    = root.child('users').child(auth.token.email.toLowerCase().replace('.', ','))
+//   OK    = auth != null && auth.token.email != null && ME.exists()
+//   ADMIN = ME.child('role').val() === 'admin'
+//   MINE(c) = ME.child('cities').child(c.toUpperCase().replace('.', ',')).val() === true
+
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+
+    // ---- allowlist -------------------------------------------------------
+    // Readable by anyone on it, writable only by an admin.
+    "users": {
+      ".read": "auth != null && auth.token.email != null && root.child('users').child(auth.token.email.toLowerCase().replace('.', ',')).exists()",
+      ".write": false,
+
+      "$ukey": {
+        ".write": "auth != null && auth.token.email != null && root.child('users').child(auth.token.email.toLowerCase().replace('.', ',')).child('role').val() === 'admin'",
+        ".validate": "newData.hasChildren(['email', 'role']) && newData.child('email').isString() && newData.child('role').isString() && newData.child('role').val().matches(/^(admin|user)$/)",
+
+        // A map, not a list: { "PARAMUS": true }. Absent means every city.
+        "cities": {
+          "$city": { ".validate": "newData.isBoolean()" }
+        },
+        "$other": { ".validate": true }
+      }
+    },
+
+    // ---- records ---------------------------------------------------------
+    // Read is all-or-nothing for anyone on the allowlist: a Realtime Database read
+    // cannot be filtered row by row from a rule. The app still shows each user only
+    // their assigned cities, but treat every allowlisted volunteer as able to read
+    // the whole list.
+    //
+    // Writes ARE scoped per record. A user with cities assigned may only write a
+    // record that is in one of their cities both before and after the change, so
+    // they cannot capture another city's record by rewriting its City field.
+    // Replacing the whole list in one call is refused; admin tools write per record.
+    "records": {
+      ".read": "auth != null && auth.token.email != null && root.child('users').child(auth.token.email.toLowerCase().replace('.', ',')).exists()",
+      ".write": false,
+      ".indexOn": ["rev"],
+
+      "$id": {
+        ".write": "auth != null && auth.token.email != null && root.child('users').child(auth.token.email.toLowerCase().replace('.', ',')).exists() && ( root.child('users').child(auth.token.email.toLowerCase().replace('.', ',')).child('role').val() === 'admin' || !root.child('users').child(auth.token.email.toLowerCase().replace('.', ',')).child('cities').exists() || ( ( !data.exists() || root.child('users').child(auth.token.email.toLowerCase().replace('.', ',')).child('cities').child(data.child('City').val().toUpperCase().replace('.', ',')).val() === true ) && ( !newData.exists() || root.child('users').child(auth.token.email.toLowerCase().replace('.', ',')).child('cities').child(newData.child('City').val().toUpperCase().replace('.', ',')).val() === true ) ) )",
+        ".validate": "newData.hasChild('rev')",
+
+        // Stamped from the server clock, so no client can backdate a change out of
+        // everyone else's delta sync.
+        "rev": { ".validate": "newData.val() === now" },
+        "id": { ".validate": "newData.isNumber() || newData.isString()" },
+        "$field": { ".validate": true }
+      }
+    },
+
+    // ---- shared small values --------------------------------------------
+    // e.g. the dataset epoch, bumped on a truncate-and-reload so every browser
+    // knows to throw its cache away.
+    "meta": {
+      ".read": "auth != null && auth.token.email != null && root.child('users').child(auth.token.email.toLowerCase().replace('.', ',')).exists()",
+      ".write": "auth != null && auth.token.email != null && root.child('users').child(auth.token.email.toLowerCase().replace('.', ',')).child('role').val() === 'admin'"
+    }
+  }
+}
