@@ -1,0 +1,2699 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Data Management System</title>
+<script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://unpkg.com/exceljs@4.3.0/dist/exceljs.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+<style>
+  *{box-sizing:border-box}
+  body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#f3f4f6;margin:0}
+  .form-input,.form-select{width:100%;padding:8px 10px;border:1px solid #d1d5db;border-radius:6px;font-size:14px;background:#fff}
+  .form-input:focus,.form-select:focus{outline:none;border-color:#3b82f6;box-shadow:0 0 0 3px rgba(59,130,246,.15)}
+  .btn{padding:8px 16px;border-radius:6px;font-size:14px;font-weight:500;border:none;cursor:pointer}
+  .btn-primary{background:#2563eb;color:#fff}.btn-primary:hover{background:#1d4ed8}
+  .btn-secondary{background:#e5e7eb;color:#111827}.btn-secondary:hover{background:#d1d5db}
+  .btn-danger{background:#dc2626;color:#fff}.btn-danger:hover{background:#b91c1c}
+  .btn-sm{padding:5px 10px;font-size:12px}
+  .badge{display:inline-block;padding:2px 10px;border-radius:999px;font-size:11px;font-weight:600;white-space:nowrap}
+  .b-matched{background:#d1fae5;color:#065f46}
+  .b-2023{background:#fee2e2;color:#991b1b}
+  .b-2024{background:#fef3c7;color:#92400e}
+  .b-2026{background:#e0e7ff;color:#3730a3}
+  .b-none{background:#f3f4f6;color:#374151}
+  .spinner{display:inline-block;width:16px;height:16px;border:2px solid rgba(0,0,0,.15);border-radius:50%;border-top-color:#2563eb;animation:spin .8s linear infinite}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .tab{padding:10px 16px;border:none;background:transparent;cursor:pointer;border-bottom:2px solid transparent;font-weight:500;font-size:14px;color:#4b5563}
+  .tab.active{border-bottom-color:#2563eb;color:#2563eb}
+  .tbl{border-collapse:separate;border-spacing:0;width:max-content;min-width:100%}
+  .tbl th,.tbl td{border-bottom:1px solid #e5e7eb;padding:6px 10px;font-size:13px;white-space:nowrap;text-align:left}
+  .tbl thead th{position:sticky;top:0;background:#f9fafb;z-index:5;border-bottom:1px solid #d1d5db;font-weight:600;color:#374151;cursor:pointer;user-select:none}
+  .tbl thead tr.filters th{top:33px;z-index:4;background:#fff;padding:4px 6px;cursor:default}
+  .tbl tbody tr:hover{background:#f9fafb}
+  .tbl .stick{position:sticky;left:0;background:#fff;z-index:3;border-right:1px solid #e5e7eb}
+  .tbl thead .stick{background:#f9fafb;z-index:6}
+  .tbl thead tr.filters .stick{background:#fff;z-index:6}
+  .tbl tbody tr:hover .stick{background:#f9fafb}
+  .fi{width:100%;padding:3px 6px;border:1px solid #e5e7eb;border-radius:4px;font-size:12px}
+  .overlay{position:fixed;inset:0;background:rgba(17,24,39,.6);display:flex;align-items:center;justify-content:center;z-index:100;padding:20px}
+  .modal{background:#fff;border-radius:12px;width:100%;max-width:900px;max-height:92vh;display:flex;flex-direction:column;box-shadow:0 25px 50px -12px rgba(0,0,0,.4)}
+  .modal-body{overflow-y:auto;padding:20px 24px}
+  .lbl{display:block;font-size:12px;font-weight:600;color:#374151;margin-bottom:4px}
+  .sec{border:1px solid #e5e7eb;border-radius:8px;padding:14px;margin-bottom:16px}
+  .sec h4{margin:0 0 12px;font-size:13px;font-weight:700;color:#111827;text-transform:uppercase;letter-spacing:.03em}
+  /* Quick Edit: the armed state has to be obvious at a glance, so the whole
+     table changes appearance rather than just the cell under the cursor. */
+  .qe-bar{background:#fffbeb;border-bottom:2px solid #f59e0b;padding:8px 16px;display:flex;
+    align-items:center;gap:12px;font-size:13px;color:#92400e}
+  .tbl.qe tbody tr:hover{background:#fffdf5}
+  .qe-cell{cursor:pointer;border-radius:4px}
+  .qe-cell:hover{outline:2px solid #fbbf24;outline-offset:-2px;background:#fffbeb}
+  .qe-box{width:16px;height:16px;cursor:pointer;accent-color:#2563eb}
+  .qe-ro{opacity:.45;cursor:not-allowed}
+  /* a changed cell stays marked for the whole session, not a brief flash */
+  .qe-touched{background:#fef3c7 !important;box-shadow:inset 3px 0 0 #f59e0b}
+  .stepper{display:inline-flex;align-items:center;gap:2px}
+  .stepper button{width:20px;height:20px;border:1px solid #d1d5db;background:#fff;border-radius:4px;
+    cursor:pointer;font-size:12px;line-height:1;padding:0;color:#374151}
+  .stepper button:hover{background:#f3f4f6}
+  .stepper button:disabled{opacity:.35;cursor:not-allowed}
+  .stepper span{min-width:18px;text-align:center;font-weight:600}
+  .toast{position:fixed;bottom:60px;right:16px;background:#111827;color:#fff;padding:10px 14px;
+    border-radius:8px;font-size:13px;z-index:300;display:flex;align-items:center;gap:12px;
+    box-shadow:0 10px 25px rgba(0,0,0,.3);max-width:420px}
+  .toast button{background:transparent;border:1px solid #6b7280;color:#fff;border-radius:5px;
+    padding:3px 10px;font-size:12px;cursor:pointer}
+  .toast button:hover{background:#374151}
+  .pop{position:fixed;z-index:250;background:#fff;border:1px solid #d1d5db;border-radius:8px;
+    box-shadow:0 12px 30px rgba(0,0,0,.18);width:290px;padding:10px}
+  .pop-opt{padding:5px 8px;border-radius:5px;cursor:pointer;font-size:13px;display:flex;
+    justify-content:space-between;gap:8px}
+  .pop-opt:hover,.pop-opt.sel{background:#eff6ff}
+  .chip{background:#dbeafe;color:#1e3a8a;border-radius:999px;padding:1px 8px;font-size:11px;
+    display:inline-flex;align-items:center;gap:5px;margin:1px}
+  .chip button{border:none;background:transparent;cursor:pointer;color:#1e40af;font-size:13px;line-height:1;padding:0}
+  .saveind{position:fixed;bottom:16px;right:16px;padding:8px 14px;border-radius:6px;font-size:12px;color:#fff;background:#059669;z-index:200;box-shadow:0 2px 8px rgba(0,0,0,.2)}
+  .saveind.busy{background:#d97706}
+</style>
+</head>
+<body>
+<div id="root"></div>
+
+<script type="text/babel">
+const {useState,useEffect,useMemo,useCallback,useRef} = React;
+
+/* ============================= SCHEMA ============================= */
+const FLAG_FIELDS = ['Do Not Visit','Visit Again','Star family','Utsav','Attends Kendra','Used to Attend','verified'];
+const REVIEWED = 'Reviewed';
+// Reviewed answers "has anyone actually looked at this record yet", which is what
+// the old blank used to imply. With it recorded explicitly, an unticked flag can
+// safely mean a definite No instead of "nobody knows".
+const YN_FIELDS = FLAG_FIELDS.concat([REVIEWED]);
+// Do Not Visit is deliberately excluded from inline editing. A stray tick there
+// silently stops a family being visited, and nobody finds out for months — the
+// one flag where the cost of a mis-click justifies opening the panel.
+const INLINE_FLAGS = FLAG_FIELDS.filter(f=>f!=='Do Not Visit');
+// These are checkboxes now: ticked saves Y, unticked saves N.
+// Legacy data also holds 1 (notably 921 'verified' and 14 'Star family' rows),
+// so 1 counts as ticked — otherwise opening those records would quietly flip
+// them to N. Blank, 0 and N all read as unticked.
+const YN_TRUE = new Set(['Y','YES','TRUE','1']);
+const isYes = v => YN_TRUE.has(String(v===undefined||v===null?'':v).trim().toUpperCase());
+const NUM_FIELDS = ['Yuva','Yuvati'];
+const MULTIDATE_FIELDS = ['Not At Home Dates','Dates Visited'];
+// declared after NUM_FIELDS because const bindings cannot be read before
+// their declaration is evaluated
+const INLINE_FIELDS = INLINE_FLAGS.concat(NUM_FIELDS).concat(['tags']);
+const BSK_LEVELS = [
+  {v:'Level1',l:'Level1 (Gr 1-4)'},
+  {v:'Level2',l:'Level2 (Gr 5-7)'},
+  {v:'Level3',l:'Level3 (Gr 8-10)'}
+];
+const STATUS_OPTIONS = ['matched','only in 2023','only in 2024','only in 2026'];
+
+// Friendly header labels for the table (the underlying Excel key is unchanged)
+const COLUMN_LABELS = {lat:'Latitude', lng:'Longitude'};
+const colLabel = c => COLUMN_LABELS[c] || c;
+
+// Canonical column order for table + export
+const BASE_COLUMNS = [
+  'match_status','Sr. No.','Lastname','Firstname','Stnum','Street','City','State','Zip',
+  'Do Not Visit','Visit Again','Star family','BSK','Yuva','Yuvati','Utsav',
+  'Attends Kendra','Used to Attend','Not At Home Dates','Dates Visited','Comments',
+  'family','language','star','youth','ni','lat','lng','verified','Reviewed',
+  'assigned_user','tags','folder_custom','group_sr_no','folder_code','geo_accuracy',
+  'conflict_note','conflict_with','city_original',
+  'pocketname','foldername','subfolder','username','pocketname2',
+  'last_modified_by','last_modified_date'
+];
+// Columns visible by default (rest available via Columns chooser)
+const DEFAULT_VISIBLE = ['Reviewed','group_sr_no','match_status','Lastname','Firstname','Stnum','Street','City','Zip',
+  'Do Not Visit','Visit Again','Star family','BSK','Yuva','Yuvati','Utsav','Attends Kendra',
+  'Used to Attend','Not At Home Dates','Dates Visited','Comments','tags','lat','lng','verified'];
+
+/* ============================= HELPERS ============================= */
+// ExcelJS cells can be objects (richText / hyperlink / formula / Date).
+// Rendering those directly is what blanked the screen. Always flatten first.
+function cellToPrimitive(v){
+  if(v===null||v===undefined) return '';
+  if(v instanceof Date) return fmtDate(v);
+  if(typeof v==='object'){
+    if(Array.isArray(v.richText)) return v.richText.map(t=>t&&t.text?t.text:'').join('');
+    if(v.text!==undefined) return String(v.text);
+    if(v.result!==undefined) return cellToPrimitive(v.result);
+    if(v.hyperlink!==undefined) return String(v.hyperlink);
+    return '';
+  }
+  return v;
+}
+function s(v){ // safe string
+  if(v===null||v===undefined) return '';
+  if(typeof v==='string') return v;
+  if(v instanceof Date) return fmtDate(v);
+  if(typeof v==='object') return cellToPrimitive(v)+'';
+  return String(v);
+}
+function fmtDate(d){
+  if(!(d instanceof Date)||isNaN(d)) return '';
+  const p=n=>String(n).padStart(2,'0');
+  return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate());
+}
+function toISODate(str){
+  const t=s(str).trim(); if(!t) return '';
+  if(/^\d{4}-\d{2}-\d{2}$/.test(t)) return t;
+  const d=new Date(t); return isNaN(d)?'':fmtDate(d);
+}
+function splitDates(v){
+  return s(v).split(/[\n,;]+/).map(x=>x.trim()).filter(Boolean);
+}
+function normHeader(h){
+  const raw=s(h).replace(/\s+/g,' ').trim();
+  const low=raw.toLowerCase();
+  if(low.startsWith('bsk')) return 'BSK';
+  const map={
+    'city name':'City','city':'City','sr no.':'Sr. No.','sr. no.':'Sr. No.','sr no':'Sr. No.',
+    'lastname':'Lastname','last name':'Lastname','firstname':'Firstname','first name':'Firstname',
+    'stnum':'Stnum','st num':'Stnum','street':'Street','state':'State','zip':'Zip',
+    'do not visit':'Do Not Visit','visit again':'Visit Again','star family':'Star family',
+    'yuva':'Yuva','yuvati':'Yuvati','utsav':'Utsav','attends kendra':'Attends Kendra',
+    'used to attend':'Used to Attend','not at home dates':'Not At Home Dates',
+    'dates visited':'Dates Visited','comments':'Comments','verified':'verified',
+    'reviewed':'Reviewed',
+    'lat':'lat','latitude':'lat','lng':'lng','long':'lng','longitude':'lng',
+    'match_status':'match_status','name':'Name','address':'Address'
+  };
+  return map[low]||raw;
+}
+function badgeClass(st){
+  const t=s(st).toLowerCase();
+  if(t==='matched') return 'b-matched';
+  if(t.includes('2023')) return 'b-2023';
+  if(t.includes('2024')) return 'b-2024';
+  if(t.includes('2026')) return 'b-2026';
+  return 'b-none';
+}
+// Accepts legacy "1", "2,3", "Level 1", "Level1|Level2" etc. -> ['Level1','Level2']
+function parseBSK(v){
+  const out=[];
+  s(v).split(/[,;|\/\n]+/).forEach(part=>{
+    const t=part.trim(); if(!t) return;
+    const m=t.match(/([1234])/);
+    if(m){ const lvl='Level'+m[1]; if(!out.includes(lvl)) out.push(lvl); }
+  });
+  return out;
+}
+const formatBSK = arr => arr.slice().sort().join(',');
+
+// Collapse header variants onto one canonical key so exports never get a duplicate
+// BSK (or City / Sr. No. / ...) column from differently-worded source files.
+function normalizeRecordKeys(rec){
+  const out={};
+  Object.keys(rec).forEach(k=>{
+    if(k==='id'||k==='visits_json'){ out[k]=rec[k]; return; }
+    const canon=normHeader(k);
+    const val=rec[k];
+    if(out[canon]===undefined||s(out[canon])===''){ out[canon]=val; }
+  });
+  if(out.BSK!==undefined) out.BSK=formatBSK(parseBSK(out.BSK));
+  return out;
+}
+function nextId(records){
+  let m=0; for(const r of records){ const n=Number(r.id)||0; if(n>m) m=n; } return m+1;
+}
+
+/* ============================= LOCAL STORE ============================= */
+// Standalone build: this browser holds everything. No server, nothing shared.
+const SERVED = true;
+const STANDALONE = true;
+const DB_NAME='DataMgmtAppLocal', DB_VER=1;
+
+function openDB(){
+  return new Promise((res,rej)=>{
+    const req=indexedDB.open(DB_NAME,DB_VER);
+    req.onupgradeneeded=e=>{
+      const d=e.target.result;
+      if(!d.objectStoreNames.contains('records')) d.createObjectStore('records',{keyPath:'id'});
+      if(!d.objectStoreNames.contains('users'))   d.createObjectStore('users',{keyPath:'email'});
+      if(!d.objectStoreNames.contains('meta'))    d.createObjectStore('meta',{keyPath:'key'});
+    };
+    req.onsuccess=e=>res(e.target.result);
+    req.onerror=()=>rej(req.error);
+  });
+}
+function getAll(store){
+  return openDB().then(d=>new Promise(res=>{
+    const rq=d.transaction([store],'readonly').objectStore(store).getAll();
+    rq.onsuccess=()=>res(rq.result||[]); rq.onerror=()=>res([]);
+  }));
+}
+function replaceStore(store,items){
+  return openDB().then(d=>new Promise((res,rej)=>{
+    const tx=d.transaction([store],'readwrite'), os=tx.objectStore(store);
+    os.clear(); items.forEach(i=>os.put(i));
+    tx.oncomplete=()=>res(); tx.onerror=()=>rej(tx.error);
+  }));
+}
+function putRecords(list){
+  return openDB().then(d=>new Promise((res,rej)=>{
+    const tx=d.transaction(['records'],'readwrite'), os=tx.objectStore('records');
+    list.forEach(r=>os.put(r));
+    tx.oncomplete=()=>res(); tx.onerror=()=>rej(tx.error);
+  }));
+}
+const loadRecords     = () => getAll('records');
+const readLocalUsers  = () => getAll('users');
+const writeLocalUsers = l  => replaceStore('users',l);
+
+/* ============================= LOCAL API SHIM ============================= */
+// Answers the same calls the server build makes, from IndexedDB, so the
+// components below are unchanged from the deployed version.
+const pubUser = u => u && ({email:u.email,name:u.name,role:u.role,
+  assignedCities:u.assignedCities||[],created:u.created});
+
+async function api(path,opts){
+  const method=(opts&&opts.method)||'GET';
+  const body=(opts&&opts.body)?JSON.parse(opts.body):{};
+  const users=await readLocalUsers();
+  const meEmail=(localStorage.getItem('currentEmail')||'').toLowerCase();
+  const me=users.find(u=>u.email===meEmail);
+  const norm=e=>String(e||'').trim().toLowerCase();
+  const needAdmin=()=>{ if(!me||me.role!=='admin') throw new Error('Admin access required'); };
+  await new Promise(r=>setTimeout(r,5));
+
+  if(path==='/api/status')
+    return {ok:true,storage:'browser',hasAdmin:users.some(u=>u.role==='admin'),
+            userCount:users.length,passcodeRequired:false};
+
+  if(path==='/api/setup'&&method==='POST'){
+    if(users.some(u=>u.role==='admin')) throw new Error('An admin already exists in this browser.');
+    if(!body.email||!body.name) throw new Error('Name and email are required');
+    const admin={email:norm(body.email),name:String(body.name).trim(),role:'admin',
+      assignedCities:[],created:new Date().toISOString()};
+    await writeLocalUsers(users.concat([admin]));
+    return {user:pubUser(admin)};
+  }
+  if(path==='/api/login'&&method==='POST'){
+    const u=users.find(x=>x.email===norm(body.email));
+    if(!u) throw new Error('That email is not registered in this browser.');
+    return {user:pubUser(u)};
+  }
+  if(path==='/api/users'&&method==='GET'){
+    if(!me) throw new Error('Not logged in');
+    return {users: me.role==='admin'? users.map(pubUser) : [pubUser(me)]};
+  }
+  if(path==='/api/users'&&method==='POST'){
+    needAdmin();
+    if(!body.email||!body.name) throw new Error('Name and email are required');
+    if(users.some(u=>u.email===norm(body.email))) throw new Error('That email already exists');
+    const u={email:norm(body.email),name:String(body.name).trim(),
+      role:body.role==='admin'?'admin':'user',
+      assignedCities:Array.isArray(body.assignedCities)?body.assignedCities:[],
+      created:new Date().toISOString()};
+    await writeLocalUsers(users.concat([u]));
+    return {user:pubUser(u)};
+  }
+  if(path.startsWith('/api/users/')&&method==='PATCH'){
+    needAdmin();
+    const target=norm(decodeURIComponent(path.slice('/api/users/'.length)));
+    const i=users.findIndex(u=>u.email===target);
+    if(i===-1) throw new Error('User not found');
+    if(body.role==='user'&&users[i].role==='admin'&&users.filter(u=>u.role==='admin').length===1)
+      throw new Error('Promote another admin before stepping down — this is the only one.');
+    const next=users.slice();
+    next[i]={...next[i],
+      name:body.name!==undefined?String(body.name).trim():next[i].name,
+      role:body.role==='admin'?'admin':(body.role==='user'?'user':next[i].role),
+      assignedCities:Array.isArray(body.assignedCities)?body.assignedCities:next[i].assignedCities};
+    await writeLocalUsers(next);
+    return {user:pubUser(next[i])};
+  }
+  if(path.startsWith('/api/users/')&&method==='DELETE'){
+    needAdmin();
+    const target=norm(decodeURIComponent(path.slice('/api/users/'.length)));
+    const victim=users.find(u=>u.email===target);
+    if(!victim) throw new Error('User not found');
+    if(victim.role==='admin'&&users.filter(u=>u.role==='admin').length===1)
+      throw new Error('This is the only admin — promote someone else first.');
+    await writeLocalUsers(users.filter(u=>u.email!==target));
+    return {ok:true};
+  }
+  throw new Error('Unknown endpoint '+path);
+}
+
+/* ============================= WORKBOOK I/O ============================= */
+function slug(str){ return s(str).toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')||'user'; }
+function stamp(){
+  const d=new Date(), p=n=>String(n).padStart(2,'0');
+  return ''+d.getFullYear()+p(d.getMonth()+1)+p(d.getDate())+'-'+p(d.getHours())+p(d.getMinutes());
+}
+function downloadBlob(blob,name){
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement('a');
+  a.href=url; a.download=name; document.body.appendChild(a); a.click();
+  document.body.removeChild(a); setTimeout(()=>URL.revokeObjectURL(url),2000);
+}
+async function recordsToBuffer(list){
+  const rows=list.map(normalizeRecordKeys);
+  const keys=new Set(BASE_COLUMNS);
+  rows.forEach(r=>Object.keys(r).forEach(k=>{ if(k!=='id'&&k!=='visits_json') keys.add(k); }));
+  const cols=['id',...[...keys]];
+  const wb=new ExcelJS.Workbook();
+  const ws=wb.addWorksheet('Records');
+  ws.columns=cols.map(c=>({header:c,key:c,width:Math.min(Math.max(c.length+2,12),35)}));
+  rows.forEach(r=>{
+    const row={};
+    cols.forEach(c=>{ row[c]= c==='BSK'? formatBSK(parseBSK(r[c])) : s(r[c]); });
+    ws.addRow(row);
+  });
+  ws.getRow(1).font={bold:true};
+  ws.views=[{state:'frozen',ySplit:1}];
+  return await wb.xlsx.writeBuffer();
+}
+async function recordsToBlob(list){
+  const buf=await recordsToBuffer(list);
+  return new Blob([buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+}
+async function readWorkbookRecords(file){
+  const buf=await file.arrayBuffer();
+  const wb=new ExcelJS.Workbook();
+  await wb.xlsx.load(buf);
+  const ws=wb.worksheets[0];
+  if(!ws) return [];
+  const headers=[];
+  ws.getRow(1).eachCell({includeEmpty:true},(cell,col)=>{ headers[col]=normHeader(cellToPrimitive(cell.value)); });
+  const out=[];
+  ws.eachRow((row,n)=>{
+    if(n===1) return;
+    const obj={};
+    row.eachCell({includeEmpty:true},(cell,col)=>{
+      const key=headers[col];
+      if(!key) return;
+      obj[key]=cellToPrimitive(cell.value);
+    });
+    if(s(obj.Lastname)||s(obj.Firstname)) out.push(normalizeRecordKeys(obj));
+  });
+  return out;
+}
+
+/* ============================= PRINT SHEETS ============================= */
+// A4 landscape field sheet, laid out to match the printed template so every
+// export looks identical no matter who produced it.
+// Geometry: A4 landscape is 595pt tall; 0.3in margins leave 552pt. The three
+// header rows take 66pt, and the remainder is divided by the rows-per-page,
+// with a hard page break every N rows so the count holds whatever the printer
+// driver does with scaling.
+const PRINT_COLS=[
+  {h:'Sr No',             w:10, wrap:false, al:'center'},
+  {h:'Name',              w:26, wrap:true,  al:'left'},
+  {h:'Complete Address',  w:30, wrap:true,  al:'left'},
+  {h:'DO NOT Visit',      w:6,  wrap:true,  al:'center'},
+  {h:'BSK',               w:6,  wrap:true,  al:'center'},
+  {h:'Yuva/Yuvati',       w:10, wrap:true,  al:'center'},
+  {h:'Utsav',             w:6,  wrap:true,  al:'center'},
+  {h:'Visit Date & Code', w:18, wrap:true,  al:'center'},
+  {h:'Comments',          w:33, wrap:true,  al:'left'}
+];
+// Legends printed on row 2, so a volunteer never needs the key sheet
+const PRINT_LEGEND='BSK: L1/L2/L3/L4    |    YVA = Yuva, YTI = Yuvati    |    '
+  +'Visit code: NAH = Not At Home, MAD = Met At Door, MIN = Met Inside';
+const PRINT_HEADER_PT = 16+16+34;
+const PAGE_BODY_PT    = 552;
+
+function printableName(r){
+  return (s(r.Lastname)+' '+s(r.Firstname)).replace(/\s+/g,' ').trim();
+}
+function printableAddress(r){
+  // source data pads some street values ("ECKEL RD      HM"), which wastes the
+  // narrow printed column, so runs of whitespace collapse to one space
+  const sq=v=>s(v).replace(/\s+/g,' ').trim();
+  const line=[sq(r.Stnum),sq(r.Street)].filter(Boolean).join(' ').trim();
+  const cityst=[sq(r.City),sq(r.State)].filter(Boolean).join(' ').trim();
+  return [line,cityst].filter(Boolean).join(', ');
+}
+const printCount = v => { const t=s(v).trim(); return (/^\d+$/.test(t)&&Number(t)>0)?t:''; };
+
+async function buildPrintSheet(folder,srMap,opts){
+  const rowsPerPage=Math.max(1,parseInt(opts.rowsPerPage,10)||11);
+  const prefill=opts.prefill!==false;
+  const code=s(folder.code).trim()||folderCode(folder.name);
+  const recs=folder.records;
+
+  const wb=new ExcelJS.Workbook();
+  const ws=wb.addWorksheet('Sheet1');
+  PRINT_COLS.forEach((c,i)=>{ ws.getColumn(i+1).width=c.w; });
+
+  const thin={style:'thin',color:{argb:'FF000000'}};
+  const med ={style:'medium',color:{argb:'FF000000'}};
+  const boxed={top:thin,left:thin,bottom:thin,right:thin};
+  const hdrBox={top:med,left:med,bottom:med,right:med};
+
+  // row 1 — the three standing instructions, in separate merges so they
+  // cannot overlap and blank each other out
+  ws.getCell(1,1).value='Place X in the appropriate box ONLY.';
+  ws.getCell(1,3).value='Please write details in your personal diary.';
+  ws.getCell(1,8).value='Please write ONLY dates in appropriate columns.';
+  // merge spans follow the new column widths, or the middle line clips
+  ws.mergeCells(1,1,1,2); ws.mergeCells(1,3,1,7); ws.mergeCells(1,8,1,PRINT_COLS.length);
+  [[1,'left'],[3,'center'],[8,'right']].forEach(([col,al])=>{
+    const c=ws.getCell(1,col);
+    c.font={name:'Calibri',size:10,bold:true};
+    c.alignment={horizontal:al,vertical:'center'};
+  });
+  ws.getRow(1).height=16;
+
+  // row 2 — which folder this is
+  const c2=ws.getCell(2,1);
+  c2.value='Folder: '+folder.name+'    Code: '+code+'    Records: '+recs.length
+    +'        '+PRINT_LEGEND;
+  c2.font={name:'Calibri',size:9,bold:true};
+  c2.alignment={horizontal:'left',vertical:'center'};
+  ws.mergeCells(2,1,2,PRINT_COLS.length);
+  ws.getRow(2).height=16;
+
+  // row 3 — column headers, repeated on every printed page
+  PRINT_COLS.forEach((c,i)=>{
+    const cell=ws.getCell(3,i+1);
+    cell.value=c.h;
+    cell.font={name:'Calibri',size:9,bold:true};
+    cell.alignment={horizontal:'center',vertical:'middle',wrapText:true};
+    cell.border=hdrBox;
+  });
+  ws.getRow(3).height=34;
+
+  const rh=Math.floor((PAGE_BODY_PT-PRINT_HEADER_PT)/rowsPerPage);
+  recs.forEach((r,i)=>{
+    const rowNo=4+i;
+    const tick=f=>(prefill&&isYes(r[f]))?'X':'';
+    // Yuva and Yuvati share one column, labelled so the counts stay distinct
+    const yv=prefill? printCount(r.Yuva)   : '';
+    const yt=prefill? printCount(r.Yuvati) : '';
+    const yuva=[yv?('YVA '+yv):'', yt?('YTI '+yt):''].filter(Boolean).join(' / ');
+    const vals=[
+      srMap.get(r.id)||'',
+      printableName(r),
+      printableAddress(r),
+      tick('Do Not Visit'),
+      prefill? parseBSK(r.BSK).map(l=>l.replace('Level','L')).join(',') : '',
+      yuva,
+      tick('Utsav'),
+      '',   // Visit Date & Code — filled in by hand on the doorstep
+      ''    // Comments — left blank for handwriting
+    ];
+    vals.forEach((v,ci)=>{
+      const cell=ws.getCell(rowNo,ci+1);
+      cell.value=v;
+      cell.font={name:'Calibri',size:10};
+      cell.border=boxed;
+      cell.alignment={horizontal:PRINT_COLS[ci].al,vertical:'middle',
+        wrapText:PRINT_COLS[ci].wrap};
+    });
+    const row=ws.getRow(rowNo);
+    row.height=rh;
+    // hard break after every full page of rows
+    if((i+1)%rowsPerPage===0 && i+1<recs.length) row.addPageBreak();
+  });
+
+  ws.pageSetup={
+    paperSize:9,                 // A4
+    orientation:'landscape',
+    fitToPage:true, fitToWidth:1, fitToHeight:0,
+    horizontalCentered:true,
+    printTitlesRow:'1:3',
+    margins:{left:0.3,right:0.3,top:0.3,bottom:0.3,header:0.15,footer:0.15}
+  };
+  ws.headerFooter={
+    oddFooter:'&L'+folder.name+'  ('+code+')&RPage &P of &N'
+  };
+  ws.views=[{showGridLines:false}];
+  return await wb.xlsx.writeBuffer();
+}
+
+/* ============================= GROUPING HELPERS ============================= */
+const STREET_SUFFIX={st:'st',street:'st',ave:'ave',av:'ave',avenue:'ave',rd:'rd',road:'rd',
+  dr:'dr',drive:'dr',ln:'ln',lane:'ln',ct:'ct',court:'ct',pl:'pl',place:'pl',ter:'ter',terrace:'ter',
+  blvd:'blvd',boulevard:'blvd',pkwy:'pkwy',parkway:'pkwy',cir:'cir',circle:'cir',hwy:'hwy',highway:'hwy',
+  way:'way',row:'row',sq:'sq',square:'sq',trl:'trl',trail:'trl'};
+function normStreet(v){
+  let t=s(v).toLowerCase().replace(/[^a-z0-9 ]+/g,' ').replace(/\s+/g,' ').trim();
+  if(!t) return '';
+  const p=t.split(' ');
+  if(p.length>1 && STREET_SUFFIX[p[p.length-1]]) p[p.length-1]=STREET_SUFFIX[p[p.length-1]];
+  return p.join(' ');
+}
+const normCity = v => s(v).trim().toUpperCase().replace(/\s+/g,' ');
+
+// A coordinate is only usable if it actually lands in the region. The source data
+// carries -1/-1 sentinels that would otherwise plot in the Atlantic.
+function hasGeo(r){
+  const la=Number(r.lat), ln=Number(r.lng);
+  return isFinite(la)&&isFinite(ln)&&la>20&&la<50&&ln<-60&&ln>-130;
+}
+function houseNum(r){ const m=s(r.Stnum).match(/\d+/); return m?parseInt(m[0],10):0; }
+function streetCmp(a,b){
+  const c=normStreet(a.Street).localeCompare(normStreet(b.Street));
+  return c!==0?c:houseNum(a)-houseNum(b);
+}
+
+// Hilbert curve index — maps 2-D position to a 1-D order that preserves locality,
+// so cutting the sorted list into runs yields compact, walkable folders.
+function hilbertD(order,x,y){
+  let rx,ry,d=0;
+  for(let sq=order>>1; sq>0; sq>>=1){
+    rx=(x&sq)>0?1:0; ry=(y&sq)>0?1:0;
+    d+=sq*sq*((3*rx)^ry);
+    if(ry===0){ if(rx===1){ x=sq-1-x; y=sq-1-y; } const t=x; x=y; y=t; }
+  }
+  return d;
+}
+function hilbertSort(list){
+  const geo=[],nogeo=[];
+  list.forEach(r=>(hasGeo(r)?geo:nogeo).push(r));
+  if(geo.length<2) return geo.concat(nogeo.sort(streetCmp));
+  let minLa=Infinity,maxLa=-Infinity,minLn=Infinity,maxLn=-Infinity;
+  for(const r of geo){
+    const la=+r.lat, ln=+r.lng;
+    if(la<minLa)minLa=la; if(la>maxLa)maxLa=la;
+    if(ln<minLn)minLn=ln; if(ln>maxLn)maxLn=ln;
+  }
+  const N=1<<16, spanLa=(maxLa-minLa)||1e-9, spanLn=(maxLn-minLn)||1e-9;
+  const keyed=geo.map(r=>({r,d:hilbertD(N,
+    Math.min(N-1,Math.floor(((+r.lng-minLn)/spanLn)*(N-1))),
+    Math.min(N-1,Math.floor(((+r.lat-minLa)/spanLa)*(N-1))))}));
+  keyed.sort((a,b)=>a.d-b.d);
+  return keyed.map(k=>k.r).concat(nogeo.sort(streetCmp));
+}
+
+// Even chunks beat ceil-to-max: 792 records at 150 gives 6x132, not 5x150+42.
+function balancedChunks(arr,maxSize){
+  if(arr.length===0) return [];
+  const k=Math.max(1,Math.ceil(arr.length/maxSize));
+  const size=Math.ceil(arr.length/k);
+  const out=[];
+  for(let i=0;i<arr.length;i+=size) out.push(arr.slice(i,i+size));
+  return out;
+}
+
+// A short, readable code per folder — the "CDGV" in CDGV-783. Auto-suggested
+// from the folder name (first letter plus the next consonants, two letters per
+// word for two-word towns) and editable per folder, since every group has its
+// own established abbreviation.
+function folderCode(name){
+  const base=s(name).replace(/-/g,' ').replace(/[^A-Za-z ]+/g,' ').replace(/\s+/g,' ').trim();
+  const words=base.split(' ').filter(Boolean);
+  if(!words.length) return 'FLDR';
+  // one word: drop the vowels — PARAMUS -> PRMS
+  const squeeze=(w,n)=>{
+    const up=w.toUpperCase(); const out=[up[0]];
+    for(const ch of up.slice(1)){ if(out.length>=n) break; if(!'AEIOU'.includes(ch)) out.push(ch); }
+    for(let i=1;i<up.length&&out.length<n;i++) out.push(up[i]);
+    while(out.length<n) out.push('X');
+    return out.join('').slice(0,n);
+  };
+  if(words.length===1) return squeeze(words[0],4);
+  // two words: first and last letter of each — FAIR LAWN -> FRLN
+  const fl=w=>{ const up=w.toUpperCase(); return up[0]+up[up.length-1]; };
+  if(words.length===2) return (fl(words[0])+fl(words[1])).slice(0,4);
+  // three or more: initials, rounded off with the last word's final letter
+  const inits=words.map(w=>w[0].toUpperCase()).join('');
+  const last=words[words.length-1].toUpperCase().slice(-1);
+  return (inits.length>=4? inits.slice(0,4) : (inits+last).slice(0,4)).padEnd(4,'X');
+}
+
+// Numbers run continuously across every folder, so a Sr No identifies a record
+// in the whole grouped set, not just within its own sheet.
+function assignSrNos(folders,start,pad){
+  const map=new Map();
+  let n=Math.max(1,parseInt(start,10)||1);
+  const width=Math.max(1,parseInt(pad,10)||3);
+  folders.forEach(f=>{
+    const code=s(f.code).trim()||folderCode(f.name);
+    f.records.forEach(r=>{ map.set(r.id,code+'-'+String(n).padStart(width,'0')); n++; });
+  });
+  return {map,next:n};
+}
+
+function buildFolders(list,opts){
+  const {strategy,maxSize,poolUnder}=opts;
+  const byCity=new Map();
+  list.forEach(r=>{
+    const c=normCity(r.City)||'(NO CITY)';
+    if(!byCity.has(c)) byCity.set(c,[]);
+    byCity.get(c).push(r);
+  });
+
+  // Cities too small to fill a folder are pooled together, still ordered
+  // geographically, rather than each producing a folder of three records.
+  const pooled=[];
+  if(poolUnder>0){
+    [...byCity.keys()].forEach(c=>{
+      if(byCity.get(c).length<poolUnder){ pooled.push(...byCity.get(c)); byCity.delete(c); }
+    });
+  }
+
+  const order = rows => strategy==='proximity' ? hilbertSort(rows) : rows.slice().sort(streetCmp);
+  const nameFn = opts.nameFn || (ctx=>ctx.city+'-'+String(ctx.n).padStart(2,'0'));
+  const makeFolder=(name,city,ch)=>({
+    name, code:folderCode(name), city, records:ch,
+    streets:[...new Set(ch.map(r=>normStreet(r.Street)).filter(Boolean))],
+    geo:ch.filter(hasGeo).length,
+    cities:[...new Set(ch.map(r=>normCity(r.City)).filter(Boolean))]
+  });
+
+  const folders=[];
+  let g=0;
+  [...byCity.keys()].sort().forEach(city=>{
+    const chunks=balancedChunks(order(byCity.get(city)),maxSize);
+    chunks.forEach((ch,i)=>{
+      folders.push(makeFolder(
+        nameFn({city,n:i+1,g:++g,of:chunks.length,count:ch.length,mixed:false}),city,ch));
+    });
+  });
+  if(pooled.length){
+    const chunks=balancedChunks(order(pooled),maxSize);
+    chunks.forEach((ch,i)=>{
+      folders.push(makeFolder(
+        nameFn({city:'MIXED',n:i+1,g:++g,of:chunks.length,count:ch.length,mixed:true}),'(mixed)',ch));
+    });
+  }
+  return dedupeNames(folders);
+}
+
+// folder_custom is the key everything downstream reads, so two folders must
+// never end up sharing a name — a loose template can easily produce that.
+function dedupeNames(folders){
+  const seen=new Map();
+  folders.forEach(f=>{
+    let name=s(f.name).trim()||'FOLDER';
+    if(seen.has(name)){
+      const n=seen.get(name)+1; seen.set(name,n);
+      name=name+'-'+n;
+    }else seen.set(name,1);
+    f.name=name;
+  });
+  return folders;
+}
+
+const NAME_TOKENS=[
+  ['{city}','City name, e.g. PARAMUS'],
+  ['{n}','Sequence number: within the city, or across all folders if {city} is absent'],
+  ['{nn}','Same, zero padded: 01, 02'],
+  ['{of}','How many folders that city has'],
+  ['{count}','Records in this folder'],
+  ['{date}','Today, as 20260905'],
+  ['{filter}','Short label built from your filter rules']
+];
+function renderFolderName(tpl,ctx,filterLabel){
+  const d=new Date(), p=n=>String(n).padStart(2,'0');
+  const date=''+d.getFullYear()+p(d.getMonth()+1)+p(d.getDate());
+  // {n} counts within a city, which only makes sense if the name mentions the
+  // city. Without it, every city would restart at 01, so count across the run.
+  const seq = /\{city\}/.test(s(tpl)) ? ctx.n : (ctx.g||ctx.n);
+  return s(tpl||'{city}-{nn}')
+    .replace(/\{city\}/g,ctx.city)
+    .replace(/\{nn\}/g,String(seq).padStart(2,'0'))
+    .replace(/\{n\}/g,String(seq))
+    .replace(/\{of\}/g,String(ctx.of))
+    .replace(/\{count\}/g,String(ctx.count))
+    .replace(/\{date\}/g,date)
+    .replace(/\{filter\}/g,filterLabel||'')
+    .replace(/\s+/g,' ').trim();
+}
+// A compact, filename-safe summary of the active rules, e.g. "Paramus-VisitAgainY"
+function filterLabelFrom(rules){
+  const parts=rules.filter(r=>r.field&&r.op).slice(0,3).map(r=>{
+    const f=s(r.field).replace(/[^A-Za-z0-9]/g,'');
+    const v=s(r.value).replace(/[^A-Za-z0-9]/g,'');
+    const neg=r.mode==='exclude'?'no':'';
+    if(r.op==='blank') return neg+f+'Blank';
+    if(r.op==='not_blank') return neg+f+'Set';
+    return neg+f+(v?v.charAt(0).toUpperCase()+v.slice(1):'');
+  });
+  return parts.join('-');
+}
+
+/* ---- filter rules ---- */
+const OPS_TEXT=[['contains','contains'],['not_contains','does not contain'],['is','is exactly'],
+  ['is_not','is not'],['in_list','is any of (comma separated)'],['blank','is blank'],['not_blank','is not blank']];
+const OPS_ENUM=[['is','is'],['is_not','is not'],['blank','is blank'],['not_blank','is not blank']];
+const OPS_NUM=[['eq','='],['gt','>'],['lt','<'],['between','between'],['blank','is blank'],['not_blank','is not blank']];
+function opsFor(field){
+  if(YN_FIELDS.includes(field)||field==='BSK'||field==='match_status') return OPS_ENUM;
+  if(NUM_FIELDS.includes(field)||field==='lat'||field==='lng') return OPS_NUM;
+  return OPS_TEXT;
+}
+function valuesFor(field,records){
+  if(YN_FIELDS.includes(field)) return ['Y','N',''];
+  if(field==='BSK') return BSK_LEVELS.map(o=>o.v);
+  if(field==='match_status') return STATUS_OPTIONS;
+  return null;
+}
+function compileRule(rule){
+  const f=rule.field;
+  const v=s(rule.value).trim().toLowerCase();
+  const get=r=>s(r[f]).trim().toLowerCase();
+  // For the checkbox fields, "is Y" means ticked (which includes legacy 1s)
+  if(YN_FIELDS.includes(f)&&(rule.op==='is'||rule.op==='is_not')){
+    const wantYes = v==='y';
+    const wantBlank = v==='';
+    const test = r => wantBlank ? s(r[f]).trim()==='' : (wantYes ? isYes(r[f]) : !isYes(r[f]));
+    return rule.op==='is' ? test : (r=>!test(r));
+  }
+  switch(rule.op){
+    case 'is':          return r=>get(r)===v;
+    case 'is_not':      return r=>get(r)!==v;
+    case 'contains':    return r=>get(r).includes(v);
+    case 'not_contains':return r=>!get(r).includes(v);
+    case 'blank':       return r=>get(r)==='';
+    case 'not_blank':   return r=>get(r)!=='';
+    case 'in_list':{
+      const set=new Set(v.split(',').map(x=>x.trim()).filter(Boolean));
+      return r=>set.has(get(r));
+    }
+    case 'eq':  { const n=Number(rule.value); return r=>Number(r[f])===n; }
+    case 'gt':  { const n=Number(rule.value); return r=>Number(r[f])>n; }
+    case 'lt':  { const n=Number(rule.value); return r=>Number(r[f])<n; }
+    case 'between':{
+      const a=Number(rule.value), b=Number(rule.value2);
+      return r=>{ const x=Number(r[f]); return isFinite(x)&&x>=a&&x<=b; };
+    }
+    default: return ()=>true;
+  }
+}
+
+/* ============================= MERGE ENGINE ============================= */
+const VOLATILE=['last_modified_by','last_modified_date','conflict_note','conflict_with'];
+const nameKey = r => (s(r.Lastname)+'|'+s(r.Firstname)+'|'+s(r.City)).toLowerCase();
+function contentSig(r){
+  const o={};
+  Object.keys(r).sort().forEach(k=>{
+    if(k==='id'||VOLATILE.includes(k)) return;
+    const v=s(r[k]).trim(); if(v!=='') o[k]=v;
+  });
+  return JSON.stringify(o);
+}
+function blankStats(){ return {files:0,rows:0,added:0,updated:0,unchanged:0,conflicts:0,notes:[]}; }
+
+// Merges `incoming` into `master`. `claim` (a Map of id -> source label) is shared
+// across files in one collate run so the same record arriving from two different
+// people is detected and flagged rather than silently overwritten.
+function mergeInto(master,incoming,source,claim,stats){
+  const out=master.slice();
+  const byId=new Map(), byName=new Map();
+  out.forEach((r,i)=>{
+    if(s(r.id)!=='') byId.set(String(r.id),i);
+    byName.set(nameKey(r),i);
+  });
+  let id=nextId(out);
+  for(const rec of incoming){
+    stats.rows++;
+    let i=-1;
+    if(s(rec.id)!=='' && byId.has(String(rec.id))) i=byId.get(String(rec.id));
+    else if(byName.has(nameKey(rec))) i=byName.get(nameKey(rec));
+
+    if(i===-1){
+      const nr={...rec};
+      nr.id = (s(nr.id)!=='' && !byId.has(String(nr.id))) ? nr.id : id++;
+      out.push(nr);
+      byId.set(String(nr.id),out.length-1); byName.set(nameKey(nr),out.length-1);
+      if(claim) claim.set(String(nr.id),source);
+      stats.added++;
+      continue;
+    }
+
+    const cur=out[i];
+    const changed = contentSig(cur)!==contentSig(rec);
+    const owner = claim ? claim.get(String(cur.id)) : null;
+
+    if(changed && owner && owner!==source){
+      // Two different source files both changed this record.
+      const curTs=s(cur.last_modified_date), recTs=s(rec.last_modified_date);
+      const winner = recTs>curTs ? {...cur,...rec,id:cur.id} : cur;
+      out[i]={...winner,
+        conflict_note:'Changed in two files — needs review',
+        conflict_with:owner+' / '+source};
+      stats.conflicts++;
+      stats.notes.push(s(cur.Lastname)+' '+s(cur.Firstname)+' ('+s(cur.City)+') — '+owner+' vs '+source);
+      continue;
+    }
+
+    if(changed){
+      out[i]={...cur,...rec,id:cur.id};
+      if(claim) claim.set(String(cur.id),source);
+      stats.updated++;
+    }else{
+      stats.unchanged++;
+    }
+  }
+  return out;
+}
+
+/* ============================= ERROR BOUNDARY ============================= */
+class Boundary extends React.Component{
+  constructor(p){super(p);this.state={err:null};}
+  static getDerivedStateFromError(err){return {err};}
+  componentDidCatch(err,info){console.error('App error:',err,info);}
+  render(){
+    if(this.state.err) return (
+      <div className="p-8">
+        <div className="max-w-2xl mx-auto bg-white rounded-lg shadow p-6">
+          <h2 className="text-lg font-bold text-red-700 mb-2">Something went wrong</h2>
+          <p className="text-sm text-gray-600 mb-4">Your data is still saved. Reload the page to continue.</p>
+          <pre className="bg-gray-100 p-3 rounded text-xs overflow-auto">{String(this.state.err)}</pre>
+          <button className="btn btn-primary mt-4" onClick={()=>window.location.reload()}>Reload</button>
+        </div>
+      </div>
+    );
+    return this.props.children;
+  }
+}
+
+/* ============================= APP ============================= */
+function App(){
+  const [boot,setBoot]=useState({phase:'checking'});
+  const [users,setUsers]=useState([]);
+  const [records,setRecords]=useState([]);
+  const [me,setMe]=useState(null);
+  const [view,setView]=useState('records');
+  const [saving,setSaving]=useState(false);
+  const [conflictWarning,setConflictWarning]=useState('');
+
+  const recordsRef=useRef([]);
+  useEffect(()=>{ recordsRef.current=records; },[records]);
+
+  useEffect(()=>{(async()=>{
+    const recs=await loadRecords();
+    let migrated=false;
+    const norm=recs.map(rec=>{
+      const n=normalizeRecordKeys(rec);
+      if(Object.keys(n).length!==Object.keys(rec).length||s(n.BSK)!==s(rec.BSK)) migrated=true;
+      return n;
+    });
+    if(migrated){ try{ await replaceStore('records',norm); }catch(e){ console.error(e); } }
+    setRecords(norm);
+
+    const st=await api('/api/status');
+    setBoot({phase:'ready',hasAdmin:st.hasAdmin,passcodeRequired:st.passcodeRequired,storage:st.storage});
+    const savedEmail=localStorage.getItem('currentEmail');
+    if(savedEmail){
+      try{
+        const {user}=await api('/api/login',{method:'POST',body:JSON.stringify({email:savedEmail})});
+        setMe(user);
+      }catch(e){ localStorage.removeItem('currentEmail'); }
+    }
+  })();},[]);
+
+  const refreshUsers=useCallback(async()=>{
+    try{ const d=await api('/api/users'); setUsers(d.users); }
+    catch(e){ console.error(e); }
+  },[]);
+  useEffect(()=>{ if(me) refreshUsers(); },[me,refreshUsers]);
+
+  // All writes land in IndexedDB. `only` writes one record, `bulk` a list of
+  // {id,changes}, `replaceAll` the whole set.
+  const saveRecords=useCallback(async(next,opts)=>{
+    setRecords(next); setSaving(true);
+    try{
+      if(opts&&opts.only){
+        await putRecords([opts.only]);
+      }else if(opts&&opts.bulk){
+        const byId=new Map(next.map(r=>[String(r.id),r]));
+        const touched=opts.bulk.map(u=>byId.get(String(u.id))).filter(Boolean);
+        await putRecords(touched);
+      }else{
+        await replaceStore('records',next);
+      }
+      if(opts&&opts.onResult) opts.onResult({removed:opts.removed||0,added:next.length});
+    }catch(e){
+      console.error('save failed',e);
+      setConflictWarning('Could not save to this browser\u2019s storage: '+e.message);
+    }
+    setSaving(false);
+  },[]);
+
+  const logout=()=>{
+    localStorage.removeItem('currentEmail');
+    setMe(null); setUsers([]);
+  };
+
+  if(boot.phase==='checking')
+    return <div className="flex items-center justify-center h-screen"><div className="spinner"></div></div>;
+
+  if(!me) return <Login boot={boot} setMe={setMe}/>;
+
+  const isAdmin = me.role==='admin';
+  return (
+    <div className="min-h-screen">
+      <header className="bg-white shadow-sm">
+        <div className="px-6 py-3 flex justify-between items-center">
+          <h1 className="text-xl font-bold text-gray-900">Data Management System</h1>
+          <div className="flex items-center gap-3">
+            <span className="badge b-2024" title="Data is stored in this browser only"><i className="fas fa-laptop mr-1"></i>This browser</span>
+            <span className="text-sm text-gray-600">{me.name}</span>
+            {isAdmin && <span className="badge b-matched">Admin</span>}
+            <button className="btn btn-secondary btn-sm" onClick={logout}>Logout</button>
+          </div>
+        </div>
+        <div className="px-6 flex gap-1 border-b">
+          <button className={'tab'+(view==='records'?' active':'')} onClick={()=>setView('records')}><i className="fas fa-table mr-2"></i>Records</button>
+          <button className={'tab'+(view==='io'?' active':'')} onClick={()=>setView('io')}><i className="fas fa-exchange-alt mr-2"></i>Import / Export</button>
+          {isAdmin && <button className={'tab'+(view==='groups'?' active':'')} onClick={()=>setView('groups')}><i className="fas fa-folder-tree mr-2"></i>Groups</button>}
+          {isAdmin && <button className={'tab'+(view==='admin'?' active':'')} onClick={()=>setView('admin')}><i className="fas fa-users mr-2"></i>Admin</button>}
+        </div>
+      </header>
+
+      {conflictWarning && (
+        <div className="bg-yellow-50 border-b border-yellow-300 px-6 py-3 flex justify-between items-start gap-4">
+          <p className="text-sm text-yellow-900">{conflictWarning}</p>
+          <button className="btn btn-secondary btn-sm" onClick={()=>setConflictWarning('')}>Dismiss</button>
+        </div>
+      )}
+
+      <main className="p-4">
+        {view==='records' && <RecordsView me={me} records={records} saveRecords={saveRecords}/>}
+        {view==='io' && <ImportExport me={me} records={records} saveRecords={saveRecords}/>}
+        {view==='groups' && isAdmin && <GroupsView records={records} saveRecords={saveRecords}/>}
+        {view==='admin' && isAdmin && <AdminPanel users={users} refreshUsers={refreshUsers} offline={false} records={records} saveRecords={saveRecords}/>}
+      </main>
+
+      <div className={'saveind'+(saving?' busy':'')}>
+        {saving? <span><span className="spinner" style={{width:10,height:10,borderTopColor:'#fff'}}></span> Saving…</span> : <span><i className="fas fa-check"></i> All changes saved</span>}
+      </div>
+    </div>
+  );
+}
+
+/* ============================= LOGIN ============================= */
+function Login({boot,setMe}){
+  const first = !boot.hasAdmin;
+  const [email,setEmail]=useState(''); const [name,setName]=useState('');
+  const [pass,setPass]=useState(''); const [err,setErr]=useState(''); const [busy,setBusy]=useState(false);
+
+  const go=async()=>{
+    setErr(''); setBusy(true);
+    try{
+      const body={email:email.trim(),passcode:pass.trim()};
+      let d;
+      if(first){
+        if(!name.trim()||!email.trim()) throw new Error('Name and email are required');
+        d=await api('/api/setup',{method:'POST',body:JSON.stringify({...body,name:name.trim()})});
+      }else{
+        if(!email.trim()) throw new Error('Enter your email');
+        d=await api('/api/login',{method:'POST',body:JSON.stringify(body)});
+      }
+      localStorage.setItem('currentEmail',d.user.email);
+      if(boot.passcodeRequired) localStorage.setItem('appPasscode',pass.trim());
+      setMe(d.user);
+    }catch(e){ setErr(e.message); }
+    finally{ setBusy(false); }
+  };
+
+  return (
+    <div className="flex items-center justify-center min-h-screen p-6">
+      <div className="bg-white rounded-xl shadow-lg p-8 w-full max-w-md">
+        <h1 className="text-2xl font-bold text-center mb-1">Data Management</h1>
+        <p className="text-center text-gray-500 text-sm mb-6">
+          {first?'No admin yet — set up the first account':'Sign in with your email'}
+        </p>
+
+        {first && (
+          <div className="bg-blue-50 border border-blue-200 text-blue-900 text-xs p-3 rounded mb-4">
+            Whoever completes this becomes the one admin for everyone. After that, new people are added
+            from the Admin tab.
+          </div>
+        )}
+        {err && <div className="bg-red-50 border border-red-200 text-red-700 text-sm px-3 py-2 rounded mb-4">{err}</div>}
+
+        {first && (<div className="mb-4"><label className="lbl">Full name</label>
+          <input className="form-input" value={name} onChange={e=>{setName(e.target.value);setErr('')}}/></div>)}
+
+        <div className="mb-4"><label className="lbl">Email</label>
+          <input className="form-input" value={email} onChange={e=>{setEmail(e.target.value);setErr('')}}
+            onKeyDown={e=>e.key==='Enter'&&go()}/></div>
+
+        {boot.passcodeRequired && (
+          <div className="mb-4"><label className="lbl">Team passcode</label>
+            <input type="password" className="form-input" value={pass} onChange={e=>{setPass(e.target.value);setErr('')}}
+              onKeyDown={e=>e.key==='Enter'&&go()}/></div>
+        )}
+
+        <button className="btn btn-primary w-full" disabled={busy} onClick={go}>
+          {busy? <span><span className="spinner" style={{borderTopColor:'#fff'}}></span> Working…</span>
+            : (first?'Create admin account':'Login')}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/* ============================= INLINE EDIT PIECES ============================= */
+function Stepper({value,onChange,disabled}){
+  const n=Number(value)||0;
+  // bounded control: you cannot fat-finger 11 when you meant 1
+  return (
+    <span className="stepper" onClick={e=>e.stopPropagation()}>
+      <button disabled={disabled||n<=0} onClick={()=>onChange(n-1)} title="minus one">&minus;</button>
+      <span>{n}</span>
+      <button disabled={disabled} onClick={()=>onChange(n+1)} title="plus one">+</button>
+    </span>
+  );
+}
+
+// Vocabulary comes from the data itself, so it reflects what the team actually uses.
+function tagVocabulary(records){
+  const counts=new Map();
+  for(const r of records){
+    const raw=s(r.tags);
+    if(!raw) continue;
+    for(const t of raw.split('|')){
+      const tag=t.trim();
+      if(!tag) continue;
+      counts.set(tag,(counts.get(tag)||0)+1);
+    }
+  }
+  return [...counts.entries()].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0]))
+    .map(([tag,count])=>({tag,count,key:tagKey(tag)}));
+}
+// "Follow Up", "follow-up" and "followup" must collide, or the vocabulary sprawls
+const tagKey = t => s(t).toLowerCase().replace(/[^a-z0-9]/g,'');
+
+function TagPopover({anchor,tags,vocab,onChange,onClose}){
+  const [query,setQuery]=useState('');
+  const [sel,setSel]=useState(0);
+  const inputRef=useRef(null);
+  useEffect(()=>{ if(inputRef.current) inputRef.current.focus(); },[]);
+  useEffect(()=>{
+    const esc=e=>{ if(e.key==='Escape'){ e.stopPropagation(); onClose(); } };
+    window.addEventListener('keydown',esc,true);
+    return ()=>window.removeEventListener('keydown',esc,true);
+  },[onClose]);
+
+  const have=new Set(tags.map(tagKey));
+  const q=tagKey(query);
+  const matches=vocab.filter(v=>!have.has(v.key) && (q===''||v.key.includes(q))).slice(0,8);
+  const exact=vocab.some(v=>v.key===q)||have.has(q);
+  const canCreate=query.trim()!=='' && !exact;
+  const options=matches.concat(canCreate?[{tag:query.trim(),count:null,key:q,create:true}]:[]);
+
+  const pick=(opt)=>{
+    if(!opt) return;
+    onChange(tags.concat([opt.tag]));
+    setQuery(''); setSel(0);
+  };
+  const style={top:Math.min(anchor.bottom+4,window.innerHeight-300),
+               left:Math.min(anchor.left,window.innerWidth-300)};
+
+  return (
+    <>
+      <div style={{position:'fixed',inset:0,zIndex:240}} onClick={onClose}></div>
+      <div className="pop" style={style} onClick={e=>e.stopPropagation()}>
+        <div className="mb-2">
+          {tags.length===0 && <span className="text-xs text-gray-400">No tags yet</span>}
+          {tags.map((t,i)=>(
+            <span key={i} className="chip">{t}
+              <button title="remove" onClick={()=>onChange(tags.filter((_,x)=>x!==i))}>&times;</button>
+            </span>
+          ))}
+        </div>
+        <input ref={inputRef} className="form-input" style={{fontSize:13,padding:'5px 8px'}}
+          placeholder="Find or create a tag…" value={query}
+          onChange={e=>{setQuery(e.target.value);setSel(0);}}
+          onKeyDown={e=>{
+            if(e.key==='ArrowDown'){ e.preventDefault(); setSel(x=>Math.min(x+1,options.length-1)); }
+            else if(e.key==='ArrowUp'){ e.preventDefault(); setSel(x=>Math.max(x-1,0)); }
+            else if(e.key==='Enter'){ e.preventDefault(); pick(options[sel]); }
+            else if(e.key==='Backspace'&&query===''&&tags.length){ onChange(tags.slice(0,-1)); }
+          }}/>
+        <div className="mt-2" style={{maxHeight:180,overflowY:'auto'}}>
+          {options.length===0 && <p className="text-xs text-gray-400 px-2 py-1">No matches</p>}
+          {options.map((o,i)=>(
+            <div key={o.key+String(i)} className={'pop-opt'+(i===sel?' sel':'')}
+              onMouseEnter={()=>setSel(i)} onClick={()=>pick(o)}>
+              <span>{o.create? <b>Create &ldquo;{o.tag}&rdquo;</b> : o.tag}</span>
+              {o.count!==null && <span className="text-gray-400 text-xs">{o.count}</span>}
+            </div>
+          ))}
+        </div>
+        <p className="text-xs text-gray-400 mt-2">Enter to add · Esc to close</p>
+      </div>
+    </>
+  );
+}
+
+function ChangeLogPanel({log,onUndo,onClose}){
+  return (
+    <div className="overlay" onClick={onClose}>
+      <div className="modal" style={{maxWidth:720}} onClick={e=>e.stopPropagation()}>
+        <div className="px-6 py-4 border-b flex justify-between items-center">
+          <div>
+            <h3 className="font-bold">Changes this session</h3>
+            <p className="text-sm text-gray-600">{log.length} edit(s) made from the table. Already saved.</p>
+          </div>
+          <button className="text-gray-400" onClick={onClose}><i className="fas fa-times"></i></button>
+        </div>
+        <div className="modal-body">
+          {log.length===0 && <p className="text-sm text-gray-500">Nothing changed yet.</p>}
+          {log.length>0 && (
+            <table className="w-full text-sm">
+              <thead><tr className="text-left border-b">
+                <th className="py-2">When</th><th>Record</th><th>Field</th><th>Was</th><th>Now</th><th></th>
+              </tr></thead>
+              <tbody>
+                {log.slice().reverse().map(e=>(
+                  <tr key={e.key} className="border-b last:border-0">
+                    <td className="py-2 text-gray-500 whitespace-nowrap">{e.at}</td>
+                    <td>{e.label}</td>
+                    <td className="font-medium">{colLabel(e.field)}</td>
+                    <td className="text-gray-500">{e.before===''? <i>blank</i> : e.before}</td>
+                    <td className="font-semibold">{e.after===''? <i>blank</i> : e.after}</td>
+                    <td className="text-right">
+                      {e.undone
+                        ? <span className="text-xs text-gray-400">undone</span>
+                        : <button className="btn btn-secondary btn-sm" onClick={()=>onUndo(e)}>Undo</button>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+        <div className="px-6 py-3 border-t text-right">
+          <button className="btn btn-primary" onClick={onClose}>Done</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ============================= RECORDS VIEW ============================= */
+function RecordsView({me,records,saveRecords}){
+  const [rawSearch,setRawSearch]=useState('');
+  const [search,setSearch]=useState('');
+  const [colFilters,setColFilters]=useState({});
+  const [sort,setSort]=useState({key:'Lastname',dir:'asc'});
+  const [page,setPage]=useState(0);
+  const [pageSize,setPageSize]=useState(50);
+  const [editing,setEditing]=useState(null);
+  const [showCols,setShowCols]=useState(false);
+  const [visible,setVisible]=useState(DEFAULT_VISIBLE);
+
+  // --- quick edit ---
+  const [quickEdit,setQuickEdit]=useState(false);     // off by default: browsing is the common case
+  const [log,setLog]=useState([]);                    // every inline change, for review and undo
+  const [touched,setTouched]=useState(()=>new Set()); // "id|field" cells changed this session
+  const [toast,setToast]=useState(null);
+  const [showLog,setShowLog]=useState(false);
+  const [tagPop,setTagPop]=useState(null);
+  const toastTimer=useRef(null);
+
+  const vocab=useMemo(()=>tagVocabulary(records),[records]);
+
+  const flash=(msg,undo)=>{
+    setToast({msg,undo});
+    if(toastTimer.current) clearTimeout(toastTimer.current);
+    toastTimer.current=setTimeout(()=>setToast(null),6000);
+  };
+
+  // One inline change. Deliberately narrow: it writes the single field and
+  // nothing else — it does not mark the record Reviewed and does not resolve
+  // other blanks to N, because neither of those is something a single click
+  // in a table can honestly claim.
+  const applyInline=useCallback((rec,field,after,opts)=>{
+    const before=s(rec[field]);
+    if(before===s(after)) return;
+    const updated={...rec,[field]:after,
+      last_modified_by:(me&&me.email)||'',
+      last_modified_date:new Date().toISOString().slice(0,19).replace('T',' ')};
+    const next=records.map(x=>String(x.id)===String(rec.id)?updated:x);
+    saveRecords(next,{only:updated});
+    const key=String(rec.id)+'|'+field;
+    setTouched(prev=>{ const n=new Set(prev); n.add(key); return n; });
+    const label=(s(rec.Lastname)+(s(rec.Firstname)?', '+s(rec.Firstname):''))||('record '+rec.id);
+    const entry={key:key+'|'+Date.now(),id:rec.id,field,before,after:s(after),label,
+      at:new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}),undone:false};
+    if(!(opts&&opts.silent)){
+      setLog(l=>l.concat([entry]));
+      flash((opts&&opts.msg)||(colLabel(field)+' updated for '+label),()=>undoEntry(entry));
+    }
+  },[records,saveRecords,me]);
+
+  const undoEntry=useCallback((entry)=>{
+    const rec=records.find(x=>String(x.id)===String(entry.id));
+    if(!rec) return;
+    const updated={...rec,[entry.field]:entry.before,
+      last_modified_by:(me&&me.email)||'',
+      last_modified_date:new Date().toISOString().slice(0,19).replace('T',' ')};
+    saveRecords(records.map(x=>String(x.id)===String(rec.id)?updated:x),{only:updated});
+    setLog(l=>l.map(e=>e.key===entry.key?{...e,undone:true}:e));
+    setTouched(prev=>{ const n=new Set(prev); n.delete(String(entry.id)+'|'+entry.field); return n; });
+    setToast(null);
+  },[records,saveRecords,me]);
+
+  // Ctrl/Cmd+Z reverses the most recent inline change
+  useEffect(()=>{
+    if(!quickEdit) return;
+    const h=e=>{
+      if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){
+        const last=[...log].reverse().find(x=>!x.undone);
+        if(last){ e.preventDefault(); undoEntry(last); }
+      }
+    };
+    window.addEventListener('keydown',h);
+    return ()=>window.removeEventListener('keydown',h);
+  },[quickEdit,log,undoEntry]);
+
+  const liveChanges=log.filter(e=>!e.undone).length;
+
+  // Debounced search — prevents re-filtering 17k rows on every keystroke
+  useEffect(()=>{ const t=setTimeout(()=>{setSearch(rawSearch);setPage(0);},250); return ()=>clearTimeout(t); },[rawSearch]);
+
+  const allColumns = useMemo(()=>{
+    const extra=new Set();
+    for(let i=0;i<Math.min(records.length,200);i++){
+      Object.keys(records[i]||{}).forEach(k=>{ if(k!=='id'&&k!=='visits_json'&&!BASE_COLUMNS.includes(k)) extra.add(k); });
+    }
+    return [...BASE_COLUMNS,...extra];
+  },[records]);
+
+  const scoped = useMemo(()=>{
+    if(me.role==='admin') return records;
+    const cities=me.assignedCities||[];
+    if(cities.length===0) return records;
+    return records.filter(r=>cities.includes(s(r.City)));
+  },[records,me]);
+
+  const cities = useMemo(()=>[...new Set(scoped.map(r=>s(r.City)).filter(Boolean))].sort(),[scoped]);
+
+  const filtered = useMemo(()=>{
+    let out=scoped;
+    const q=search.trim().toLowerCase();
+    if(q){
+      out=out.filter(r=>{
+        return s(r.Lastname).toLowerCase().includes(q)
+          || s(r.Firstname).toLowerCase().includes(q)
+          || s(r.Street).toLowerCase().includes(q)
+          || s(r.Stnum).toLowerCase().includes(q)
+          || s(r.City).toLowerCase().includes(q)
+          || s(r.tags).toLowerCase().includes(q)
+          || s(r.Comments).toLowerCase().includes(q);
+      });
+    }
+    const active=Object.entries(colFilters).filter(([,v])=>s(v).trim()!=='');
+    if(active.length){
+      out=out.filter(r=>active.every(([k,v])=>{
+        const cell=s(r[k]).toLowerCase(); const want=s(v).toLowerCase().trim();
+        if(k==='BSK') return cell.split(',').map(x=>x.trim()).includes(want);
+        if(YN_FIELDS.includes(k)){
+          if(want==='__yes')   return isYes(r[k]);
+          if(want==='__no')    return !isYes(r[k]) && cell!=='';
+          if(want==='__unset') return cell==='';
+          return cell===want;
+        }
+        if(k==='match_status') return cell===want;
+        return cell.includes(want);
+      }));
+    }
+    return out;
+  },[scoped,search,colFilters]);
+
+  const sorted = useMemo(()=>{
+    if(!sort.key) return filtered;
+    const arr=filtered.slice();
+    const dir=sort.dir==='asc'?1:-1;
+    arr.sort((a,b)=>{
+      const av=a[sort.key], bv=b[sort.key];
+      const an=Number(av), bn=Number(bv);
+      if(av!==''&&bv!==''&&av!=null&&bv!=null&&!isNaN(an)&&!isNaN(bn)) return (an-bn)*dir;
+      return s(av).localeCompare(s(bv),undefined,{sensitivity:'base'})*dir;
+    });
+    return arr;
+  },[filtered,sort]);
+
+  const pageCount=Math.max(1,Math.ceil(sorted.length/pageSize));
+  const pageRows=useMemo(()=>sorted.slice(page*pageSize,page*pageSize+pageSize),[sorted,page,pageSize]);
+  useEffect(()=>{ if(page>=pageCount) setPage(0); },[pageCount,page]);
+
+  const stats=useMemo(()=>({
+    reviewed:filtered.reduce((a,r)=>a+(isYes(r[REVIEWED])?1:0),0),
+    total:filtered.length,
+    matched:filtered.filter(r=>s(r.match_status)==='matched').length,
+    y2023:filtered.filter(r=>s(r.match_status).includes('2023')).length,
+    y2024:filtered.filter(r=>s(r.match_status).includes('2024')).length,
+    y2026:filtered.filter(r=>s(r.match_status).includes('2026')).length
+  }),[filtered]);
+
+  const onSort=k=>setSort(p=>p.key===k?{key:k,dir:p.dir==='asc'?'desc':'asc'}:{key:k,dir:'asc'});
+  const setF=(k,v)=>{setColFilters(p=>({...p,[k]:v}));setPage(0);};
+  const clearAll=()=>{setColFilters({});setRawSearch('');setSearch('');setPage(0);};
+
+  const saveRecord=(updated)=>{
+    const next=records.map(r=>r.id===updated.id?updated:r);
+    saveRecords(next,{only:updated}); setEditing(null);
+  };
+
+  const cols=allColumns.filter(c=>visible.includes(c));
+
+  return (
+    <div>
+      <div className="bg-white rounded-lg shadow-sm p-4 mb-4">
+        <div className="flex flex-wrap gap-3 items-end">
+          <div className="flex-1 min-w-64">
+            <label className="lbl">Search (name, address, city, tags, comments)</label>
+            <input className="form-input" placeholder="Start typing…" value={rawSearch} onChange={e=>setRawSearch(e.target.value)}/>
+          </div>
+          <div style={{width:200}}>
+            <label className="lbl">City</label>
+            <select className="form-select" value={colFilters.City||''} onChange={e=>setF('City',e.target.value)}>
+              <option value="">All cities</option>
+              {cities.map(c=><option key={c} value={c}>{c}</option>)}
+            </select>
+          </div>
+          <div style={{width:180}}>
+            <label className="lbl">Match status</label>
+            <select className="form-select" value={colFilters.match_status||''} onChange={e=>setF('match_status',e.target.value)}>
+              <option value="">All</option>
+              {STATUS_OPTIONS.map(o=><option key={o} value={o}>{o}</option>)}
+            </select>
+          </div>
+          <button className="btn btn-secondary" onClick={()=>setShowCols(true)}><i className="fas fa-columns mr-2"></i>Columns ({cols.length})</button>
+          <button className="btn btn-secondary" onClick={clearAll}>Clear filters</button>
+          <button className={quickEdit?'btn btn-primary':'btn btn-secondary'}
+            onClick={()=>setQuickEdit(v=>!v)}
+            title="Turn on to edit checkboxes, counts and tags straight from the table">
+            <i className={'fas mr-2 '+(quickEdit?'fa-toggle-on':'fa-toggle-off')}></i>Quick edit
+          </button>
+          {log.length>0 && (
+            <button className="btn btn-secondary" onClick={()=>setShowLog(true)}>
+              <i className="fas fa-clock-rotate-left mr-2"></i>{liveChanges} change{liveChanges===1?'':'s'}
+            </button>
+          )}
+        </div>
+
+        <div className="flex flex-wrap gap-2 mt-4 text-xs">
+          <Stat label="Showing" value={stats.total} cls="bg-gray-100 text-gray-800"/>
+          <Stat label={'reviewed'+(stats.total?' ('+Math.round(stats.reviewed/stats.total*100)+'%)':'')}
+            value={stats.reviewed}
+            cls={stats.reviewed===stats.total&&stats.total?'bg-green-100 text-green-800':'bg-purple-100 text-purple-800'}/>
+          <Stat label="Matched" value={stats.matched} cls="bg-green-100 text-green-800"/>
+          <Stat label="2023 only" value={stats.y2023} cls="bg-red-100 text-red-800"/>
+          <Stat label="2024 only" value={stats.y2024} cls="bg-yellow-100 text-yellow-800"/>
+          <Stat label="2026 only" value={stats.y2026} cls="bg-indigo-100 text-indigo-800"/>
+        </div>
+      </div>
+
+      <div className="bg-white rounded-lg shadow-sm">
+        {quickEdit && (
+          <div className="qe-bar">
+            <i className="fas fa-pen-to-square"></i>
+            <span><b>Quick edit is on.</b> Checkboxes, counts and tags save as soon as you change them.
+              Changed cells stay highlighted, and Ctrl+Z undoes the last one.</span>
+            <span className="ml-auto flex items-center gap-2">
+              {liveChanges>0 && <button className="btn btn-secondary btn-sm" onClick={()=>setShowLog(true)}>Review {liveChanges}</button>}
+              <button className="btn btn-secondary btn-sm" onClick={()=>setQuickEdit(false)}>Turn off</button>
+            </span>
+          </div>
+        )}
+        <div style={{overflow:'auto',maxHeight:'62vh'}}>
+          <table className={'tbl'+(quickEdit?' qe':'')}>
+            <thead>
+              <tr>
+                <th className="stick" style={{minWidth:70}}>Action</th>
+                {cols.map(c=>(
+                  <th key={c} onClick={()=>onSort(c)} title="Click to sort">
+                    {colLabel(c)}
+                    {sort.key===c && <i className={'fas ml-1 '+(sort.dir==='asc'?'fa-caret-up':'fa-caret-down')}></i>}
+                  </th>
+                ))}
+              </tr>
+              <tr className="filters">
+                <th className="stick"></th>
+                {cols.map(c=>(
+                  <th key={c}>
+                    {YN_FIELDS.includes(c) ? (
+                      <select className="fi" value={colFilters[c]||''} onChange={e=>setF(c,e.target.value)}>
+                        <option value="">All</option>
+                        <option value="__yes">Ticked</option>
+                        <option value="__no">Unticked</option>
+                        <option value="__unset">Not set</option>
+                      </select>
+                    ) : c==='BSK' ? (
+                      <select className="fi" value={colFilters[c]||''} onChange={e=>setF(c,e.target.value)}>
+                        <option value="">All</option>
+                        {BSK_LEVELS.map(o=><option key={o.v} value={o.v}>{o.l}</option>)}
+                      </select>
+                    ) : c==='match_status' ? (
+                      <select className="fi" value={colFilters[c]||''} onChange={e=>setF(c,e.target.value)}>
+                        <option value="">All</option>
+                        {STATUS_OPTIONS.map(o=><option key={o} value={o}>{o}</option>)}
+                      </select>
+                    ) : (
+                      <input className="fi" placeholder="filter…" value={colFilters[c]||''} onChange={e=>setF(c,e.target.value)}/>
+                    )}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {pageRows.map(r=>(
+                <tr key={r.id}>
+                  <td className="stick"><button className="btn btn-primary btn-sm" onClick={()=>setEditing(r)}>Edit</button></td>
+                  {cols.map(c=>{
+                    const isTouched=touched.has(String(r.id)+'|'+c);
+                    const editable=quickEdit&&INLINE_FIELDS.includes(c);
+                    const cls=(editable?'qe-cell ':'')+(isTouched?'qe-touched':'');
+                    let body;
+                    if(c==='match_status'){
+                      body=<span className={'badge '+badgeClass(r[c])}>{s(r[c])||'—'}</span>;
+                    }else if(YN_FIELDS.includes(c)){
+                      if(quickEdit&&INLINE_FLAGS.includes(c)){
+                        body=<input type="checkbox" className="qe-box" checked={isYes(r[c])}
+                          onChange={e=>applyInline(r,c,e.target.checked?'Y':'N')}/>;
+                      }else if(quickEdit){
+                        // Do Not Visit and Reviewed stay panel-only even when armed
+                        body=<input type="checkbox" className="qe-box qe-ro" checked={isYes(r[c])} readOnly
+                          title={c==='Do Not Visit'
+                            ? 'Do Not Visit can only be changed in the edit panel'
+                            : 'Reviewed is set when you save the record in the edit panel'}
+                          onClick={e=>e.preventDefault()}/>;
+                      }else{
+                        body=isYes(r[c])
+                          ? <span className="text-green-700 font-bold">&#10003;</span>
+                          : (s(r[c])===''
+                              ? <span className="text-gray-300" title="not set">&middot;</span>
+                              : <span className="text-gray-400">&ndash;</span>);
+                      }
+                    }else if(NUM_FIELDS.includes(c)){
+                      body=quickEdit
+                        ? <Stepper value={r[c]} onChange={v=>applyInline(r,c,String(v))}/>
+                        : s(r[c]);
+                    }else if(c==='tags'){
+                      const list=s(r.tags).split('|').map(t=>t.trim()).filter(Boolean);
+                      body=quickEdit
+                        ? <span onClick={e=>{e.stopPropagation();
+                            setTagPop({id:r.id,anchor:e.currentTarget.getBoundingClientRect()});}}>
+                            {list.length? list.map((t,i)=><span key={i} className="chip">{t}</span>)
+                              : <span className="text-gray-400 text-xs">+ tag</span>}
+                          </span>
+                        : list.join(', ');
+                    }else if(c==='BSK'){
+                      body=formatBSK(parseBSK(r[c]));
+                    }else if(MULTIDATE_FIELDS.includes(c)){
+                      body=splitDates(r[c]).join(', ');
+                    }else{
+                      body=s(r[c]);
+                    }
+                    return (
+                      <td key={c} className={cls}
+                        style={{maxWidth:260,overflow:'hidden',textOverflow:'ellipsis'}}
+                        title={isTouched? 'Changed by you this session' : s(r[c]).replace(/\n/g,' | ')}>
+                        {body}
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+              {pageRows.length===0 && (
+                <tr><td colSpan={cols.length+1} className="text-center text-gray-500 py-8">No records match your filters.</td></tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        <div className="flex justify-between items-center px-4 py-3 border-t text-sm">
+          <div className="text-gray-600">
+            {sorted.length===0?'0':(page*pageSize+1)}–{Math.min((page+1)*pageSize,sorted.length)} of {sorted.length}
+          </div>
+          <div className="flex items-center gap-2">
+            <select className="form-select" style={{width:110}} value={pageSize} onChange={e=>{setPageSize(Number(e.target.value));setPage(0);}}>
+              {[25,50,100,200,500].map(n=><option key={n} value={n}>{n} / page</option>)}
+            </select>
+            <button className="btn btn-secondary btn-sm" disabled={page===0} onClick={()=>setPage(0)}>«</button>
+            <button className="btn btn-secondary btn-sm" disabled={page===0} onClick={()=>setPage(p=>p-1)}>Prev</button>
+            <span className="px-2">Page {page+1} / {pageCount}</span>
+            <button className="btn btn-secondary btn-sm" disabled={page+1>=pageCount} onClick={()=>setPage(p=>p+1)}>Next</button>
+            <button className="btn btn-secondary btn-sm" disabled={page+1>=pageCount} onClick={()=>setPage(pageCount-1)}>»</button>
+          </div>
+        </div>
+      </div>
+
+      {toast && (
+        <div className="toast">
+          <span>{toast.msg}</span>
+          {toast.undo && <button onClick={toast.undo}>Undo</button>}
+          <button onClick={()=>setToast(null)} title="dismiss">&times;</button>
+        </div>
+      )}
+
+      {tagPop && (()=>{
+        const rec=records.find(x=>String(x.id)===String(tagPop.id));
+        if(!rec) return null;
+        const list=s(rec.tags).split('|').map(t=>t.trim()).filter(Boolean);
+        return <TagPopover anchor={tagPop.anchor} tags={list} vocab={vocab}
+          onChange={next=>applyInline(rec,'tags',next.join('|'),{msg:'Tags updated for '+
+            ((s(rec.Lastname)+(s(rec.Firstname)?', '+s(rec.Firstname):''))||('record '+rec.id))})}
+          onClose={()=>setTagPop(null)}/>;
+      })()}
+
+      {showLog && <ChangeLogPanel log={log} onUndo={undoEntry} onClose={()=>setShowLog(false)}/>}
+
+      {showCols && <ColumnChooser all={allColumns} visible={visible} setVisible={setVisible} onClose={()=>setShowCols(false)}/>}
+      {editing && <EditModal record={editing} me={me} cities={cities} onSave={saveRecord} onClose={()=>setEditing(null)}/>}
+    </div>
+  );
+}
+
+function Stat({label,value,cls}){
+  return <div className={'px-3 py-2 rounded '+cls}><span className="font-semibold">{value}</span> <span className="opacity-75">{label}</span></div>;
+}
+
+function ColumnChooser({all,visible,setVisible,onClose}){
+  const toggle=c=>setVisible(v=>v.includes(c)?v.filter(x=>x!==c):[...v,c]);
+  return (
+    <div className="overlay" onClick={onClose}>
+      <div className="modal" style={{maxWidth:640}} onClick={e=>e.stopPropagation()}>
+        <div className="px-6 py-4 border-b flex justify-between items-center">
+          <h3 className="font-bold">Choose columns</h3>
+          <button className="text-gray-400" onClick={onClose}><i className="fas fa-times"></i></button>
+        </div>
+        <div className="modal-body">
+          <div className="flex gap-2 mb-4">
+            <button className="btn btn-secondary btn-sm" onClick={()=>setVisible(all)}>Select all</button>
+            <button className="btn btn-secondary btn-sm" onClick={()=>setVisible(DEFAULT_VISIBLE)}>Reset to default</button>
+            <button className="btn btn-secondary btn-sm" onClick={()=>setVisible(['Lastname','Firstname','City'])}>Minimal</button>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            {all.map(c=>(
+              <label key={c} className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={visible.includes(c)} onChange={()=>toggle(c)}/>
+                <span>{c}</span>
+              </label>
+            ))}
+          </div>
+        </div>
+        <div className="px-6 py-3 border-t text-right"><button className="btn btn-primary" onClick={onClose}>Done</button></div>
+      </div>
+    </div>
+  );
+}
+
+/* ============================= EDIT MODAL ============================= */
+function EditModal({record,me,cities,onSave,onClose}){
+  const [f,setF]=useState(()=>{
+    const base={...record};
+    YN_FIELDS.forEach(k=>{ base[k]=isYes(base[k])?'Y':'N'; });
+    // Opening a record in the editor is the act of reviewing it, so the box
+    // starts ticked. Unticking before save is how you say "not yet".
+    base[REVIEWED]='Y';
+    NUM_FIELDS.forEach(k=>{ const n=Number(base[k]); base[k]=isNaN(n)||s(base[k])===''?0:n; });
+    delete base.BSK; // held in its own state below
+    return base;
+  });
+  const [bsk,setBsk]=useState(()=>parseBSK(record.BSK));
+  const wasReviewed=isYes(record[REVIEWED]);
+  const [notHome,setNotHome]=useState(()=>splitDates(record['Not At Home Dates']).map(toISODate).filter(Boolean));
+  const [visited,setVisited]=useState(()=>splitDates(record['Dates Visited']).map(toISODate).filter(Boolean));
+  const [tags,setTags]=useState(()=>s(record.tags).split('|').map(t=>t.trim()).filter(Boolean));
+  const [newTag,setNewTag]=useState('');
+  const [visits,setVisits]=useState(()=>{ try{const v=JSON.parse(s(record.visits_json)||'[]');return Array.isArray(v)?v:[];}catch(e){return [];} });
+
+  useEffect(()=>{ const h=e=>{ if(e.key==='Escape') onClose(); }; window.addEventListener('keydown',h); return ()=>window.removeEventListener('keydown',h); },[onClose]);
+
+  const set=(k,v)=>setF(p=>({...p,[k]:v}));
+  const save=()=>{
+    onSave({
+      ...f,
+      BSK:formatBSK(bsk),
+      'Not At Home Dates':notHome.filter(Boolean).join('\n'),
+      'Dates Visited':visited.filter(Boolean).join('\n'),
+      tags:tags.join('|'),
+      visits_json:JSON.stringify(visits),
+      last_modified_by:me.email,
+      last_modified_date:new Date().toISOString().slice(0,19).replace('T',' ')
+    });
+  };
+
+  return (
+    <div className="overlay" onClick={onClose}>
+      <div className="modal" onClick={e=>e.stopPropagation()}>
+        <div className="px-6 py-4 border-b flex justify-between items-center">
+          <div>
+            <h3 className="font-bold text-lg">{s(f.Lastname)} {s(f.Firstname)||'(unnamed record)'}</h3>
+            <span className={'badge '+badgeClass(f.match_status)}>{s(f.match_status)||'—'}</span>
+          </div>
+          <button className="text-gray-400 hover:text-gray-700" onClick={onClose}><i className="fas fa-times text-xl"></i></button>
+        </div>
+
+        <div className="modal-body">
+          <div className="sec">
+            <h4>Name &amp; address</h4>
+            <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+              <div><label className="lbl">Last name</label><input className="form-input" value={s(f.Lastname)} onChange={e=>set('Lastname',e.target.value)}/></div>
+              <div><label className="lbl">First name</label><input className="form-input" value={s(f.Firstname)} onChange={e=>set('Firstname',e.target.value)}/></div>
+              <div><label className="lbl">Sr. No.</label><input className="form-input" value={s(f['Sr. No.'])} onChange={e=>set('Sr. No.',e.target.value)}/></div>
+              <div><label className="lbl">Street number</label><input className="form-input" value={s(f.Stnum)} onChange={e=>set('Stnum',e.target.value)}/></div>
+              <div className="col-span-2"><label className="lbl">Street</label><input className="form-input" value={s(f.Street)} onChange={e=>set('Street',e.target.value)}/></div>
+              <div>
+                <label className="lbl">City</label>
+                <input className="form-input" list="city-list" value={s(f.City)} onChange={e=>set('City',e.target.value)}/>
+                <datalist id="city-list">{cities.map(c=><option key={c} value={c}/>)}</datalist>
+              </div>
+              <div><label className="lbl">State</label><input className="form-input" value={s(f.State)} onChange={e=>set('State',e.target.value)}/></div>
+              <div><label className="lbl">Zip</label><input className="form-input" value={s(f.Zip)} onChange={e=>set('Zip',e.target.value)}/></div>
+            </div>
+          </div>
+
+          <div className="sec">
+            <h4>Status flags</h4>
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+              {FLAG_FIELDS.map(k=>(
+                <label key={k} className="flex items-center gap-2 text-sm py-1 cursor-pointer">
+                  <input type="checkbox" style={{width:16,height:16}}
+                    checked={f[k]==='Y'}
+                    onChange={e=>set(k,e.target.checked?'Y':'N')}/>
+                  <span>{k}</span>
+                </label>
+              ))}
+            </div>
+            <p className="text-xs text-gray-500 mt-2">
+              Ticked saves Y, unticked saves N — every box above gets a definite value on save.
+            </p>
+
+            <div className="mt-4 pt-3 border-t">
+              <label className="flex items-center gap-2 text-sm cursor-pointer">
+                <input type="checkbox" style={{width:16,height:16}}
+                  checked={f[REVIEWED]==='Y'}
+                  onChange={e=>set(REVIEWED,e.target.checked?'Y':'N')}/>
+                <span className="font-semibold">Reviewed</span>
+              </label>
+              <p className="text-xs text-gray-500 mt-1">
+                {wasReviewed
+                  ? 'Already reviewed. Untick if this record needs looking at again.'
+                  : 'Pre-ticked because saving means you have been through it. Untick if you only glanced and the boxes above are still guesses.'}
+              </p>
+            </div>
+          </div>
+
+          <div className="sec">
+            <h4>Participation</h4>
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+              <div className="md:col-span-2">
+                <label className="lbl">BSK (select any that apply)</label>
+                <div className="flex flex-wrap gap-4 pt-1">
+                  {BSK_LEVELS.map(o=>(
+                    <label key={o.v} className="flex items-center gap-2 text-sm">
+                      <input type="checkbox" checked={bsk.includes(o.v)}
+                        onChange={()=>setBsk(p=>p.includes(o.v)?p.filter(x=>x!==o.v):[...p,o.v])}/>
+                      <span>{o.l}</span>
+                    </label>
+                  ))}
+                </div>
+                <p className="text-xs text-gray-500 mt-1">Saved as: {formatBSK(bsk)||'(blank)'}</p>
+              </div>
+              {NUM_FIELDS.map(k=>(
+                <div key={k}>
+                  <label className="lbl">{k}</label>
+                  <input type="number" min="0" className="form-input" value={f[k]===''||f[k]==null?0:f[k]}
+                    onChange={e=>{const n=parseInt(e.target.value,10);set(k,isNaN(n)?0:n);}}/>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="sec">
+            <h4>Dates</h4>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <DateList label="Not At Home Dates" dates={notHome} setDates={setNotHome}/>
+              <DateList label="Dates Visited" dates={visited} setDates={setVisited}/>
+            </div>
+          </div>
+
+          <div className="sec">
+            <h4>Tags</h4>
+            <div className="flex flex-wrap gap-2 mb-2">
+              {tags.map((t,i)=>(
+                <span key={i} className="bg-blue-100 text-blue-900 px-3 py-1 rounded-full text-sm flex items-center gap-2">
+                  {t}<button className="text-blue-700" onClick={()=>setTags(tags.filter((_,x)=>x!==i))}>×</button>
+                </span>
+              ))}
+              {tags.length===0 && <span className="text-sm text-gray-400">No tags yet</span>}
+            </div>
+            <div className="flex gap-2">
+              <input className="form-input" placeholder="Add a tag and press Enter" value={newTag}
+                onChange={e=>setNewTag(e.target.value)}
+                onKeyDown={e=>{ if(e.key==='Enter'&&newTag.trim()){ setTags([...tags,newTag.trim()]); setNewTag(''); } }}/>
+              <button className="btn btn-secondary" onClick={()=>{ if(newTag.trim()){setTags([...tags,newTag.trim()]);setNewTag('');} }}>Add</button>
+            </div>
+          </div>
+
+          <div className="sec">
+            <h4>Visit log (date + code + note)</h4>
+            {visits.map((v,i)=>(
+              <div key={i} className="grid grid-cols-1 md:grid-cols-12 gap-2 mb-2 items-start">
+                <input type="date" className="form-input md:col-span-3" value={s(v.date)} onChange={e=>{const n=[...visits];n[i]={...n[i],date:e.target.value};setVisits(n);}}/>
+                <input className="form-input md:col-span-3" placeholder="Code" value={s(v.code)} onChange={e=>{const n=[...visits];n[i]={...n[i],code:e.target.value};setVisits(n);}}/>
+                <input className="form-input md:col-span-5" placeholder="Note" value={s(v.comment)} onChange={e=>{const n=[...visits];n[i]={...n[i],comment:e.target.value};setVisits(n);}}/>
+                <button className="btn btn-danger btn-sm md:col-span-1" onClick={()=>setVisits(visits.filter((_,x)=>x!==i))}>×</button>
+              </div>
+            ))}
+            <button className="btn btn-secondary btn-sm" onClick={()=>setVisits([...visits,{date:'',code:'',comment:''}])}>+ Add visit</button>
+          </div>
+
+          <div className="sec">
+            <h4>Notes, family &amp; location</h4>
+            <div className="grid grid-cols-1 gap-3">
+              <div><label className="lbl">Comments</label>
+                <textarea className="form-input" rows="3" value={s(f.Comments)} onChange={e=>set('Comments',e.target.value)}></textarea></div>
+              <div><label className="lbl">Family</label>
+                <textarea className="form-input" rows="2" value={s(f.family)} onChange={e=>set('family',e.target.value)}></textarea></div>
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                <div><label className="lbl">Latitude</label><input className="form-input" value={s(f.lat)} onChange={e=>set('lat',e.target.value)}/></div>
+                <div><label className="lbl">Longitude</label><input className="form-input" value={s(f.lng)} onChange={e=>set('lng',e.target.value)}/></div>
+                <div><label className="lbl">Geo accuracy</label>
+                  <select className="form-select" value={s(f.geo_accuracy)} onChange={e=>set('geo_accuracy',e.target.value)}>
+                    <option value="">(blank)</option><option value="manual">manual</option>
+                    <option value="precise">precise</option><option value="approximate">approximate</option>
+                  </select></div>
+                <div><label className="lbl">Language</label><input className="form-input" value={s(f.language)} onChange={e=>set('language',e.target.value)}/></div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div><label className="lbl">Assigned user (email)</label><input className="form-input" value={s(f.assigned_user)} onChange={e=>set('assigned_user',e.target.value)}/></div>
+                <div><label className="lbl">Folder</label><input className="form-input" value={s(f.folder_custom)} onChange={e=>set('folder_custom',e.target.value)}/></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="px-6 py-4 border-t flex justify-end gap-2">
+          <button className="btn btn-secondary" onClick={onClose}>Cancel</button>
+          <button className="btn btn-primary" onClick={save}><i className="fas fa-check mr-2"></i>Save changes</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function DateList({label,dates,setDates}){
+  return (
+    <div>
+      <label className="lbl">{label}</label>
+      {dates.map((d,i)=>(
+        <div key={i} className="flex gap-2 mb-2">
+          <input type="date" className="form-input" value={d} onChange={e=>{const n=[...dates];n[i]=e.target.value;setDates(n);}}/>
+          <button className="btn btn-danger btn-sm" onClick={()=>setDates(dates.filter((_,x)=>x!==i))}>×</button>
+        </div>
+      ))}
+      {dates.length===0 && <p className="text-xs text-gray-400 mb-2">None recorded</p>}
+      <button className="btn btn-secondary btn-sm" onClick={()=>setDates([...dates,''])}>+ Add date</button>
+    </div>
+  );
+}
+
+/* ============================= ADMIN ============================= */
+function AdminPanel({users,refreshUsers,offline,records,saveRecords}){
+  const [name,setName]=useState(''); const [email,setEmail]=useState(''); const [sel,setSel]=useState([]);
+  const [err,setErr]=useState(''); const [busy,setBusy]=useState(false);
+  const cities=useMemo(()=>[...new Set(records.map(r=>s(r.City)).filter(Boolean))].sort(),[records]);
+
+  const run=async(fn)=>{
+    setErr(''); setBusy(true);
+    try{ await fn(); await refreshUsers(); }
+    catch(e){ setErr(e.message); }
+    finally{ setBusy(false); }
+  };
+
+  const add=()=>run(async()=>{
+    if(!name.trim()||!email.trim()) throw new Error('Name and email are required');
+    await api('/api/users',{method:'POST',body:JSON.stringify({
+      name:name.trim(),email:email.trim(),assignedCities:sel})});
+    setName(''); setEmail(''); setSel([]);
+  });
+
+  const setCities=(u,list)=>run(()=>api('/api/users/'+encodeURIComponent(u.email),
+    {method:'PATCH',body:JSON.stringify({assignedCities:list})}));
+
+  const toggleRole=(u)=>run(()=>api('/api/users/'+encodeURIComponent(u.email),
+    {method:'PATCH',body:JSON.stringify({role:u.role==='admin'?'user':'admin'})}));
+
+  const del=(u)=>{
+    if(!confirm('Remove '+u.name+"? Their records aren't affected — only their login.")) return;
+    run(()=>api('/api/users/'+encodeURIComponent(u.email),{method:'DELETE'}));
+  };
+
+  return (
+    <div className="space-y-4">
+      {offline && (
+        <div className="bg-yellow-50 border border-yellow-200 text-yellow-900 text-sm p-3 rounded">
+          Server unreachable — showing the last known user list. Adding or changing users needs the server.
+        </div>
+      )}
+      {err && <div className="bg-red-50 border border-red-200 text-red-700 text-sm p-3 rounded">{err}</div>}
+
+      <div className="bg-white rounded-lg shadow-sm p-5">
+        <h2 className="font-bold mb-1">Add user</h2>
+        <p className="text-sm text-gray-600 mb-4">
+          They sign in at this same URL with the email you enter here. No password to distribute.
+        </p>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div><label className="lbl">Name</label>
+            <input className="form-input" value={name} onChange={e=>setName(e.target.value)}/></div>
+          <div><label className="lbl">Email</label>
+            <input className="form-input" value={email} onChange={e=>setEmail(e.target.value)}/></div>
+          <div><label className="lbl">Assigned cities (none = sees all)</label>
+            <select multiple size={4} className="form-select" value={sel}
+              onChange={e=>setSel(Array.from(e.target.selectedOptions,o=>o.value))}>
+              {cities.map(c=><option key={c} value={c}>{c}</option>)}
+            </select></div>
+        </div>
+        <button className="btn btn-primary mt-4" disabled={busy||offline} onClick={add}>+ Add user</button>
+        {cities.length===0 && <p className="text-xs text-gray-500 mt-2">
+          Load records first — the city list comes from your data.</p>}
+      </div>
+
+      <div className="bg-white rounded-lg shadow-sm">
+        <div className="p-5 border-b flex justify-between items-center">
+          <h2 className="font-bold">Users ({users.length})</h2>
+          <button className="btn btn-secondary btn-sm" onClick={()=>refreshUsers()}>
+            <i className="fas fa-rotate mr-1"></i>Refresh</button>
+        </div>
+        <div className="divide-y">
+          {users.map(u=>(
+            <div key={u.email} className="p-5">
+              <div className="flex justify-between items-start gap-4">
+                <div className="min-w-0">
+                  <p className="font-semibold">{u.name} {u.role==='admin'&&<span className="badge b-matched ml-2">Admin</span>}</p>
+                  <p className="text-sm text-gray-600">{u.email}</p>
+                  <p className="text-xs text-gray-500 mt-1">
+                    Records: {(u.assignedCities&&u.assignedCities.length)
+                      ? records.filter(r=>u.assignedCities.includes(s(r.City))).length
+                      : records.length}
+                    {(u.assignedCities&&u.assignedCities.length)?'':' (all — no cities assigned)'}
+                  </p>
+                </div>
+                <div className="flex gap-2 shrink-0">
+                  <button className="btn btn-secondary btn-sm" disabled={busy||offline} onClick={()=>toggleRole(u)}>
+                    {u.role==='admin'?'Make user':'Make admin'}</button>
+                  <button className="btn btn-danger btn-sm" disabled={busy||offline} onClick={()=>del(u)}>Remove</button>
+                </div>
+              </div>
+              <div className="mt-3">
+                <label className="lbl">Cities</label>
+                <select multiple size={3} className="form-select" disabled={busy||offline}
+                  value={u.assignedCities||[]}
+                  onChange={e=>setCities(u,Array.from(e.target.selectedOptions,o=>o.value))}>
+                  {cities.map(c=><option key={c} value={c}>{c}</option>)}
+                </select>
+                <p className="text-xs text-gray-500 mt-1">
+                  Ctrl-click (Cmd-click on Mac) to select several. Changes save immediately — re-split afterwards.
+                </p>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <Distribute users={users} records={records} saveRecords={saveRecords}/>
+    </div>
+  );
+}
+
+/* ============================= SPLIT / COLLATE ============================= */
+function Distribute({users,records,saveRecords}){
+  const [busy,setBusy]=useState('');
+  const [report,setReport]=useState(null);
+
+  const plan=useMemo(()=>{
+    const assigned=new Set();
+    const rows=users.filter(u=>(u.assignedCities||[]).length>0).map(u=>{
+      const cities=u.assignedCities;
+      cities.forEach(c=>assigned.add(c));
+      return {user:u,cities,recs:records.filter(r=>cities.includes(s(r.City)))};
+    });
+    const leftover=records.filter(r=>!assigned.has(s(r.City)));
+    const noCities=users.filter(u=>(u.assignedCities||[]).length===0);
+    return {rows,leftover,noCities};
+  },[users,records]);
+
+  const buildFiles=async()=>{
+    const files=[];
+    for(const p of plan.rows){
+      const tagged=p.recs.map(r=>({...r,assigned_user:p.user.email}));
+      files.push({name:'records-'+slug(p.user.name)+'-'+stamp()+'.xlsx',blob:await recordsToBlob(tagged),user:p.user});
+    }
+    if(plan.leftover.length){
+      files.push({name:'records-unassigned-'+stamp()+'.xlsx',blob:await recordsToBlob(plan.leftover),user:null});
+    }
+    return files;
+  };
+
+  // Also stamps assigned_user onto the master so the app always knows who owns what
+  const persistOwners=async()=>{
+    const owner=new Map();
+    plan.rows.forEach(p=>p.cities.forEach(c=>owner.set(c,p.user.email)));
+    let changed=false;
+    const next=records.map(r=>{
+      const want=owner.get(s(r.City))||'';
+      if(s(r.assigned_user)!==want){ changed=true; return {...r,assigned_user:want}; }
+      return r;
+    });
+    if(changed) await saveRecords(next);
+  };
+
+  const splitZip=async()=>{
+    setBusy('split'); setReport(null);
+    try{
+      await persistOwners();
+      const files=await buildFiles();
+      if(typeof JSZip==='undefined'){
+        for(const f of files){ downloadBlob(f.blob,f.name); await new Promise(r=>setTimeout(r,600)); }
+      }else{
+        const zip=new JSZip();
+        files.forEach(f=>zip.file(f.name,f.blob));
+        const blob=await zip.generateAsync({type:'blob'});
+        downloadBlob(blob,'split-'+stamp()+'.zip');
+      }
+      setReport({kind:'split',text:'Created '+files.length+' file(s). Put them in the shared Drive folder — one per person.'});
+    }catch(e){ console.error(e); alert('Split failed: '+e.message); }
+    finally{ setBusy(''); }
+  };
+
+  const splitOne=async(p)=>{
+    setBusy('one'); 
+    try{
+      await persistOwners();
+      const tagged=p.recs.map(r=>({...r,assigned_user:p.user.email}));
+      downloadBlob(await recordsToBlob(tagged),'records-'+slug(p.user.name)+'-'+stamp()+'.xlsx');
+    }catch(e){ console.error(e); alert('Failed: '+e.message); }
+    finally{ setBusy(''); }
+  };
+
+  const collate=async(e)=>{
+    const files=Array.from(e.target.files||[]);
+    if(!files.length) return;
+    setBusy('collate'); setReport(null);
+    try{
+      const st=blankStats();
+      const claim=new Map();
+      let master=records;
+      for(const f of files){
+        const rows=await readWorkbookRecords(f);
+        master=mergeInto(master,rows,f.name,claim,st);
+        st.files++;
+      }
+      await saveRecords(master);
+      setReport({kind:'collate',stats:st});
+    }catch(err){ console.error(err); alert('Collate failed: '+err.message); }
+    finally{ setBusy(''); e.target.value=''; }
+  };
+
+  const totalSplit=plan.rows.reduce((a,p)=>a+p.recs.length,0);
+
+  return (
+    <div className="space-y-4">
+      <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-4 text-sm text-yellow-900">
+        <b>This is how you share work in the standalone build.</b> Each person gets their own file,
+        works in their own browser, and sends it back; collate merges them here. The server build
+        removes this step by keeping one shared dataset.
+      </div>
+
+      <div className="bg-white rounded-lg shadow-sm p-5">
+        <h2 className="font-bold mb-1">1. Split — create one file per person</h2>
+        <p className="text-sm text-gray-600 mb-4">
+          Each person gets only their own cities, so no two files ever contain the same record and nothing can be
+          overwritten. Re-run this whenever city assignments change — collate first, then split again.
+        </p>
+
+        {plan.rows.length===0 ? (
+          <div className="bg-yellow-50 border border-yellow-200 text-yellow-800 text-sm p-3 rounded">
+            No users have cities assigned yet. Assign cities in the Users section above first.
+          </div>
+        ) : (
+          <table className="w-full text-sm mb-4">
+            <thead><tr className="text-left border-b">
+              <th className="py-2">Person</th><th>Cities</th><th className="text-right">Records</th><th></th>
+            </tr></thead>
+            <tbody>
+              {plan.rows.map(p=>(
+                <tr key={p.user.email} className="border-b last:border-0">
+                  <td className="py-2">{p.user.name}<div className="text-xs text-gray-500">{p.user.email}</div></td>
+                  <td className="text-gray-600">{p.cities.join(', ')}</td>
+                  <td className="text-right font-medium">{p.recs.length}</td>
+                  <td className="text-right"><button className="btn btn-secondary btn-sm" disabled={!!busy} onClick={()=>splitOne(p)}>Download</button></td>
+                </tr>
+              ))}
+              {plan.leftover.length>0 && (
+                <tr className="border-b last:border-0 bg-yellow-50">
+                  <td className="py-2 font-medium">Unassigned</td>
+                  <td className="text-gray-600">cities nobody covers</td>
+                  <td className="text-right font-medium">{plan.leftover.length}</td>
+                  <td></td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        )}
+
+        {plan.noCities.length>0 && (
+          <p className="text-xs text-gray-500 mb-3">
+            Not included (no cities assigned, sees everything): {plan.noCities.map(u=>u.name).join(', ')}
+          </p>
+        )}
+
+        <button className="btn btn-primary" disabled={!!busy||plan.rows.length===0} onClick={splitZip}>
+          {busy==='split'? <span><span className="spinner" style={{borderTopColor:'#fff'}}></span> Building…</span>
+            : <span><i className="fas fa-file-zipper mr-2"></i>Download all {plan.rows.length} files as a zip</span>}
+        </button>
+        <p className="text-xs text-gray-500 mt-2">{totalSplit} of {records.length} records covered by the current assignments.</p>
+      </div>
+
+      <div className="bg-white rounded-lg shadow-sm p-5">
+        <h2 className="font-bold mb-1">2. Collate — combine everyone's files back together</h2>
+        <p className="text-sm text-gray-600 mb-4">
+          Select every returned file at once (Ctrl+A in the file picker). Records are matched by their id, so
+          edits land in the right place even if a name was corrected. If the same record was changed in two
+          different files, both editors are recorded and the row is flagged for review instead of one silently winning.
+        </p>
+        <input id="collate-input" type="file" accept=".xlsx,.xls" multiple className="hidden" onChange={collate} disabled={!!busy}/>
+        <label htmlFor="collate-input" className="block border-2 border-dashed border-gray-300 rounded-lg p-6 text-center cursor-pointer hover:border-blue-400">
+          {busy==='collate'? <span><span className="spinner"></span> Merging…</span>
+            : <span><i className="fas fa-layer-group text-2xl text-gray-400 block mb-2"></i>Click to choose the returned files</span>}
+        </label>
+
+        {report && report.kind==='collate' && (
+          <div className="mt-4 text-sm">
+            <div className="grid grid-cols-2 md:grid-cols-5 gap-2 mb-3">
+              <Stat label="files" value={report.stats.files} cls="bg-gray-100 text-gray-800"/>
+              <Stat label="rows read" value={report.stats.rows} cls="bg-gray-100 text-gray-800"/>
+              <Stat label="updated" value={report.stats.updated} cls="bg-green-100 text-green-800"/>
+              <Stat label="added" value={report.stats.added} cls="bg-indigo-100 text-indigo-800"/>
+              <Stat label="conflicts" value={report.stats.conflicts} cls={report.stats.conflicts?'bg-red-100 text-red-800':'bg-gray-100 text-gray-800'}/>
+            </div>
+            {report.stats.conflicts>0 && (
+              <div className="bg-red-50 border border-red-200 rounded p-3">
+                <p className="font-semibold text-red-800 mb-2">Needs review — open Records and filter the conflict_note column:</p>
+                <ul className="list-disc pl-5 text-red-900 space-y-1">
+                  {report.stats.notes.slice(0,15).map((n,i)=><li key={i}>{n}</li>)}
+                </ul>
+                {report.stats.notes.length>15 && <p className="text-xs text-red-700 mt-2">…and {report.stats.notes.length-15} more.</p>}
+              </div>
+            )}
+            <p className="text-gray-600 mt-3">Now go to Import / Export and download the master to keep as the new backup.</p>
+          </div>
+        )}
+        {report && report.kind==='split' && <p className="mt-3 text-sm text-green-700">{report.text}</p>}
+      </div>
+    </div>
+  );
+}
+
+/* ============================= GROUPS / FOLDERS ============================= */
+function GroupsView({records,saveRecords}){
+  const [rules,setRules]=useState([]);
+  const [anyMode,setAnyMode]=useState(false);
+  const [limit,setLimit]=useState('');
+  const [strategy,setStrategy]=useState('proximity');
+  const [maxSize,setMaxSize]=useState(150);
+  const [poolUnder,setPoolUnder]=useState(50);
+  const [nameTemplate,setNameTemplate]=useState('{city}-{nn}');
+  const [srStart,setSrStart]=useState('1');
+  const [srPad,setSrPad]=useState('3');
+  const [rowsPerPage,setRowsPerPage]=useState('11');
+  const [prefill,setPrefill]=useState(true);
+  const [folders,setFolders]=useState(null);
+  const [clearOthers,setClearOthers]=useState(false);
+  const [busy,setBusy]=useState('');
+  const [msg,setMsg]=useState('');
+
+  const columns=useMemo(()=>{
+    const extra=new Set();
+    for(let i=0;i<Math.min(records.length,200);i++)
+      Object.keys(records[i]||{}).forEach(k=>{ if(k!=='id'&&k!=='visits_json'&&!BASE_COLUMNS.includes(k)) extra.add(k); });
+    return [...BASE_COLUMNS,...extra];
+  },[records]);
+
+  /* ---- city hygiene ---- */
+  const cityIssues=useMemo(()=>{
+    const variants=new Map();
+    records.forEach(r=>{
+      const raw=s(r.City).trim(), c=normCity(raw);
+      if(!c) return;
+      if(!variants.has(c)) variants.set(c,new Map());
+      const m=variants.get(c);
+      m.set(raw,(m.get(raw)||0)+1);
+    });
+    const merges=[];
+    let affected=0;
+    variants.forEach((m,c)=>{
+      const raws=[...m.keys()];
+      if(raws.length>1||raws[0]!==c) merges.push({canonical:c,variants:m});
+      raws.forEach(rw=>{ if(rw!==c) affected+=m.get(rw); });
+    });
+    return {merges,affected,cities:variants.size};
+  },[records]);
+
+  const normalizeCities=async()=>{
+    setBusy('city'); setMsg('');
+    try{
+      const updates=[];
+      const next=records.map(r=>{
+        const raw=s(r.City).trim(), c=normCity(raw);
+        if(!c||raw===c) return r;
+        updates.push({id:r.id,changes:{City:c,city_original:raw}});
+        return {...r,City:c,city_original:raw};
+      });
+      const n=updates.length;
+      await saveRecords(next,{bulk:updates});
+      setMsg(n+' record(s) updated. The original spelling is kept in the city_original column.');
+    }catch(e){ setMsg('Failed: '+e.message); }
+    finally{ setBusy(''); }
+  };
+
+  /* ---- filtering ---- */
+  const filtered=useMemo(()=>{
+    const valid=rules.filter(r=>r.field&&r.op);
+    const inc=valid.filter(r=>r.mode==='include').map(compileRule);
+    const exc=valid.filter(r=>r.mode==='exclude').map(compileRule);
+    let out=records;
+    if(inc.length) out=out.filter(r=>anyMode?inc.some(f=>f(r)):inc.every(f=>f(r)));
+    if(exc.length) out=out.filter(r=>!exc.some(f=>f(r)));
+    const lim=parseInt(limit,10);
+    if(isFinite(lim)&&lim>0) out=out.slice(0,lim);
+    return out;
+  },[records,rules,anyMode,limit]);
+
+  const geoCount=useMemo(()=>filtered.reduce((a,r)=>a+(hasGeo(r)?1:0),0),[filtered]);
+
+  const addRule=()=>setRules(p=>[...p,{key:Date.now()+Math.random(),field:'City',op:'contains',value:'',value2:'',mode:'include'}]);
+  const upRule=(k,patch)=>setRules(p=>p.map(r=>r.key===k?{...r,...patch}:r));
+  const rmRule=(k)=>setRules(p=>p.filter(r=>r.key!==k));
+
+  /* ---- grouping ---- */
+  const build=()=>{
+    setBusy('build'); setMsg(''); setFolders(null);
+    setTimeout(()=>{                       // let the spinner paint before the sort
+      try{
+        const t=performance.now();
+        const label=filterLabelFrom(rules);
+        const f=buildFolders(filtered,{
+          strategy,
+          maxSize:Math.max(1,+maxSize||150),
+          poolUnder:Math.max(0,+poolUnder||0),
+          nameFn:ctx=>renderFolderName(nameTemplate,ctx,label)
+        });
+        setFolders(f);
+        setMsg(f.length+' folders built in '+Math.round(performance.now()-t)+' ms.');
+      }catch(e){ setMsg('Grouping failed: '+e.message); }
+      finally{ setBusy(''); }
+    },30);
+  };
+
+  const apply=async()=>{
+    if(!folders) return;
+    setBusy('apply');
+    try{
+      const dup=folders.map(f=>f.name).filter((n,i,a)=>a.indexOf(n)!==i);
+      if(dup.length){ setMsg('Two folders share the name "'+dup[0]+'". Rename one before applying.'); setBusy(''); return; }
+      const map=new Map(), codeMap=new Map();
+      folders.forEach(f=>{
+        const nm=s(f.name).trim(), cd=s(f.code).trim()||folderCode(f.name);
+        f.records.forEach(r=>{ map.set(r.id,nm); codeMap.set(r.id,cd); });
+      });
+      const updates=[];
+      const next=records.map(r=>{
+        if(map.has(r.id)){
+          const want={folder_custom:map.get(r.id),
+            group_sr_no:srInfo.map.get(r.id)||'',
+            folder_code:codeMap.get(r.id)};
+          const changes={};
+          Object.keys(want).forEach(k=>{ if(s(r[k])!==want[k]) changes[k]=want[k]; });
+          if(Object.keys(changes).length) updates.push({id:r.id,changes});
+          return {...r,...want};
+        }
+        if(clearOthers&&(s(r.folder_custom)!==''||s(r.group_sr_no)!=='')){
+          updates.push({id:r.id,changes:{folder_custom:'',group_sr_no:'',folder_code:''}});
+          return {...r,folder_custom:'',group_sr_no:'',folder_code:''};
+        }
+        return r;
+      });
+      await saveRecords(next,{bulk:updates});
+      const lastF=folders[folders.length-1];
+      const first=srInfo.map.get(folders[0].records[0].id)||'';
+      const last=lastF.records.length? (srInfo.map.get(lastF.records[lastF.records.length-1].id)||'') : first;
+      setMsg('Applied — '+map.size+' record(s) now carry a folder and a Sr No ('
+        +first+' through '+last+'). Print sheets can be exported below.');
+    }catch(e){ setMsg('Apply failed: '+e.message); }
+    finally{ setBusy(''); }
+  };
+
+  // One source of truth for the numbers: Apply writes these into the dataset and
+  // the print sheets show the same ones.
+  const srInfo=useMemo(()=>folders?assignSrNos(folders,srStart,srPad):{map:new Map(),next:0},
+    [folders,srStart,srPad]);
+
+  const exportSheets=async()=>{
+    if(!folders) return;
+    setBusy('sheets'); setMsg('');
+    try{
+      if(typeof JSZip==='undefined') throw new Error('JSZip did not load — check your connection and reload.');
+      const zip=new JSZip();
+      const opts={rowsPerPage,prefill};
+      for(const f of folders){
+        const buf=await buildPrintSheet(f,srInfo.map,opts);
+        const safe=s(f.name).replace(/[\/:*?"<>|]/g,'-').trim()||'folder';
+        zip.file(safe+'.xlsx',buf);
+      }
+      const blob=await zip.generateAsync({type:'blob'});
+      downloadBlob(blob,'print-sheets-'+stamp()+'.zip');
+      const per=Math.max(1,parseInt(rowsPerPage,10)||11);
+      const pages=folders.reduce((a,f)=>a+Math.ceil(f.records.length/per),0);
+      setMsg('Exported '+folders.length+' print sheet(s) — '+pages+' A4 page(s) in total at '
+        +per+' rows per page.');
+    }catch(e){ console.error(e); setMsg('Print export failed: '+e.message); }
+    finally{ setBusy(''); }
+  };
+
+  const sizes=folders?folders.map(f=>f.records.length):[];
+  const covered=sizes.reduce((a,b)=>a+b,0);
+
+  return (
+    <div className="space-y-4">
+      {cityIssues.merges.length>0 && (
+        <div className="bg-white rounded-lg shadow-sm p-5 border-l-4 border-yellow-400">
+          <h2 className="font-bold mb-1">City names need tidying first</h2>
+          <p className="text-sm text-gray-600 mb-3">
+            {cityIssues.affected} record(s) use a spelling that differs only by case or spacing, which
+            splits the same town into separate groups — and separate user assignments.
+            Normalising makes {cityIssues.merges.length} merge(s) across {cityIssues.cities} cities.
+            The original spelling is preserved in a <span className="font-mono text-xs">city_original</span> column
+            so you can see exactly what changed.
+          </p>
+          <div className="text-xs text-gray-600 bg-gray-50 border rounded p-3 mb-3 max-h-32 overflow-y-auto">
+            {cityIssues.merges.slice(0,12).map(m=>(
+              <div key={m.canonical}>
+                <span className="font-semibold">{m.canonical}</span>
+                {' ← '}{[...m.variants.entries()].map(([v,n])=>v+' ('+n+')').join(', ')}
+              </div>
+            ))}
+            {cityIssues.merges.length>12 && <div className="mt-1">…and {cityIssues.merges.length-12} more.</div>}
+          </div>
+          <button className="btn btn-primary" disabled={!!busy} onClick={normalizeCities}>
+            {busy==='city'? <span><span className="spinner" style={{borderTopColor:'#fff'}}></span> Updating…</span>
+              : 'Normalize '+cityIssues.affected+' record(s)'}
+          </button>
+        </div>
+      )}
+
+      <div className="bg-white rounded-lg shadow-sm p-5">
+        <div className="flex justify-between items-start mb-3">
+          <div>
+            <h2 className="font-bold">1. Choose which records to group</h2>
+            <p className="text-sm text-gray-600">Include rules narrow the set; exclude rules remove from it.</p>
+          </div>
+          <button className="btn btn-secondary btn-sm" onClick={addRule}><i className="fas fa-plus mr-1"></i>Add rule</button>
+        </div>
+
+        {rules.length===0 && <p className="text-sm text-gray-400 mb-3">No rules — all {records.length} records will be grouped.</p>}
+
+        {rules.map(rule=>{
+          const ops=opsFor(rule.field);
+          const vals=valuesFor(rule.field,records);
+          const needsValue=!['blank','not_blank'].includes(rule.op);
+          return (
+            <div key={rule.key} className="grid grid-cols-1 md:grid-cols-12 gap-2 mb-2 items-center">
+              <select className="form-select md:col-span-2" value={rule.mode} onChange={e=>upRule(rule.key,{mode:e.target.value})}>
+                <option value="include">Include if</option>
+                <option value="exclude">Exclude if</option>
+              </select>
+              <select className="form-select md:col-span-3" value={rule.field}
+                onChange={e=>upRule(rule.key,{field:e.target.value,op:opsFor(e.target.value)[0][0],value:''})}>
+                {columns.map(c=><option key={c} value={c}>{colLabel(c)}</option>)}
+              </select>
+              <select className="form-select md:col-span-3" value={rule.op} onChange={e=>upRule(rule.key,{op:e.target.value})}>
+                {ops.map(([v,l])=><option key={v} value={v}>{l}</option>)}
+              </select>
+              {needsValue ? (
+                vals ? (
+                  <select className="form-select md:col-span-3" value={rule.value} onChange={e=>upRule(rule.key,{value:e.target.value})}>
+                    <option value="">choose…</option>
+                    {vals.map(v=><option key={v} value={v}>{v}</option>)}
+                  </select>
+                ) : rule.op==='between' ? (
+                  <div className="md:col-span-3 flex gap-1">
+                    <input className="form-input" placeholder="from" value={rule.value} onChange={e=>upRule(rule.key,{value:e.target.value})}/>
+                    <input className="form-input" placeholder="to" value={rule.value2} onChange={e=>upRule(rule.key,{value2:e.target.value})}/>
+                  </div>
+                ) : (
+                  <input className="form-input md:col-span-3" placeholder="value" value={rule.value} onChange={e=>upRule(rule.key,{value:e.target.value})}/>
+                )
+              ) : <div className="md:col-span-3"></div>}
+              <button className="btn btn-danger btn-sm md:col-span-1" onClick={()=>rmRule(rule.key)}>×</button>
+            </div>
+          );
+        })}
+
+        <div className="flex flex-wrap gap-4 items-end mt-4 pt-4 border-t">
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={anyMode} onChange={e=>setAnyMode(e.target.checked)}/>
+            Match <b>any</b> include rule instead of all
+          </label>
+          <div>
+            <label className="lbl">Cap total records (blank = no cap)</label>
+            <input className="form-input" style={{width:180}} placeholder="e.g. 3000" value={limit}
+              onChange={e=>setLimit(e.target.value.replace(/[^0-9]/g,''))}/>
+          </div>
+          <div className="ml-auto flex gap-2">
+            <Stat label="selected" value={filtered.length} cls="bg-blue-100 text-blue-800"/>
+            <Stat label="with coordinates" value={geoCount}
+              cls={geoCount<filtered.length?'bg-yellow-100 text-yellow-800':'bg-green-100 text-green-800'}/>
+          </div>
+        </div>
+      </div>
+
+      <div className="bg-white rounded-lg shadow-sm p-5">
+        <h2 className="font-bold mb-3">2. How to group them</h2>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div>
+            <label className="lbl">Order within each city</label>
+            <select className="form-select" value={strategy} onChange={e=>setStrategy(e.target.value)}>
+              <option value="proximity">Proximity — closest addresses together</option>
+              <option value="street">Street name — alphabetical, then house number</option>
+            </select>
+            <p className="text-xs text-gray-500 mt-1">
+              {strategy==='proximity'
+                ? 'Uses coordinates where present; records without them are appended by street.'
+                : 'Needs no coordinates. Folders stay street-coherent but can be geographically wider.'}
+            </p>
+          </div>
+          <div>
+            <label className="lbl">Max records per folder</label>
+            <input type="number" min="1" className="form-input" value={maxSize}
+              onChange={e=>setMaxSize(e.target.value)}/>
+            <p className="text-xs text-gray-500 mt-1">Folders are evened out, so none is left nearly empty.</p>
+          </div>
+          <div>
+            <label className="lbl">Pool cities smaller than</label>
+            <input type="number" min="0" className="form-input" value={poolUnder}
+              onChange={e=>setPoolUnder(e.target.value)}/>
+            <p className="text-xs text-gray-500 mt-1">
+              Combines very small towns into shared MIXED folders. Set 0 to keep every city separate.
+            </p>
+          </div>
+        </div>
+
+        <div className="mt-4 pt-4 border-t">
+          <label className="lbl">Folder name</label>
+          <div className="flex flex-wrap gap-2 items-center">
+            <input className="form-input" style={{maxWidth:340}} value={nameTemplate}
+              onChange={e=>setNameTemplate(e.target.value)} placeholder="{city}-{nn}"/>
+            <span className="text-sm text-gray-500">preview:</span>
+            <span className="font-mono text-sm bg-gray-100 border rounded px-2 py-1">
+              {renderFolderName(nameTemplate,
+                {city:(filtered[0]&&normCity(filtered[0].City))||'PARAMUS',n:1,of:6,count:150,mixed:false},
+                filterLabelFrom(rules))||'(empty)'}
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-2 mt-2">
+            {['{city}-{nn}','{filter}-{nn}','{city}-{filter}-{nn}','{date}-{city}-{nn}','{city} ({count})'].map(t=>(
+              <button key={t} className="btn btn-secondary btn-sm" onClick={()=>setNameTemplate(t)}>{t}</button>
+            ))}
+          </div>
+          <div className="text-xs text-gray-500 mt-2 grid grid-cols-1 md:grid-cols-2 gap-x-6">
+            {NAME_TOKENS.map(([tok,desc])=>(
+              <div key={tok}><span className="font-mono">{tok}</span> — {desc}</div>
+            ))}
+          </div>
+          {!/\{nn?\}/.test(nameTemplate) && (
+            <p className="text-xs text-yellow-700 mt-2">
+              No {'{n}'} or {'{nn}'} in the template, so several folders would want the same name.
+              A number will be appended automatically to keep them distinct.
+            </p>
+          )}
+          {rules.length===0 && /\{filter\}/.test(nameTemplate) && (
+            <p className="text-xs text-yellow-700 mt-2">
+              {'{filter}'} is empty because no filter rules are set above.
+            </p>
+          )}
+        </div>
+
+        <div className="mt-4 pt-4 border-t grid grid-cols-1 md:grid-cols-4 gap-4">
+          <div>
+            <label className="lbl">Sr No starts at</label>
+            <input className="form-input" value={srStart}
+              onChange={e=>setSrStart(e.target.value.replace(/[^0-9]/g,''))}/>
+            <p className="text-xs text-gray-500 mt-1">Carry on from your last round rather than restarting.</p>
+          </div>
+          <div>
+            <label className="lbl">Digits</label>
+            <input className="form-input" value={srPad}
+              onChange={e=>setSrPad(e.target.value.replace(/[^0-9]/g,''))}/>
+            <p className="text-xs text-gray-500 mt-1">3 gives CDGV-783.</p>
+          </div>
+          <div>
+            <label className="lbl">Rows per printed page</label>
+            <select className="form-select" value={rowsPerPage} onChange={e=>setRowsPerPage(e.target.value)}>
+              {['10','11','12'].map(n=><option key={n} value={n}>{n}</option>)}
+            </select>
+            <p className="text-xs text-gray-500 mt-1">A4 landscape. Fewer rows means taller boxes to write in.</p>
+          </div>
+          <div>
+            <label className="lbl">Printed sheets</label>
+            <label className="flex items-center gap-2 text-sm pt-2">
+              <input type="checkbox" checked={prefill} onChange={e=>setPrefill(e.target.checked)}/>
+              <span>Mark known flags with X</span>
+            </label>
+            <p className="text-xs text-gray-500 mt-1">Date columns stay blank either way.</p>
+          </div>
+        </div>
+
+        <button className="btn btn-primary mt-4" disabled={!!busy||filtered.length===0} onClick={build}>
+          {busy==='build'? <span><span className="spinner" style={{borderTopColor:'#fff'}}></span> Building…</span>
+            : <span><i className="fas fa-folder-tree mr-2"></i>Build folders</span>}
+        </button>
+        {msg && <p className="text-sm text-gray-700 mt-3">{msg}</p>}
+      </div>
+
+      {folders && (
+        <div className="bg-white rounded-lg shadow-sm">
+          <div className="p-5 border-b flex flex-wrap justify-between items-center gap-3">
+            <div>
+              <h2 className="font-bold">3. Preview — {folders.length} folders</h2>
+              <p className="text-sm text-gray-600">
+                {covered} records · smallest {Math.min(...sizes)} · largest {Math.max(...sizes)}
+              </p>
+            </div>
+            <div className="flex items-center gap-3">
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={clearOthers} onChange={e=>setClearOthers(e.target.checked)}/>
+                Clear folders on records outside this set
+              </label>
+              <button className="btn btn-primary" disabled={!!busy} onClick={apply}>
+                {busy==='apply'? <span><span className="spinner" style={{borderTopColor:'#fff'}}></span> Applying…</span>
+                  : 'Apply to records'}
+              </button>
+              <button className="btn btn-secondary" disabled={!!busy} onClick={exportSheets}
+                title="One A4 landscape .xlsx per folder, zipped">
+                {busy==='sheets'? <span><span className="spinner"></span> Building sheets…</span>
+                  : <span><i className="fas fa-print mr-2"></i>Export print sheets</span>}
+              </button>
+            </div>
+          </div>
+          <div style={{maxHeight:'46vh',overflow:'auto'}}>
+            <table className="tbl">
+              <thead><tr>
+                <th>Folder</th><th>Code</th><th>Sr No range</th><th>City</th>
+                <th className="text-right">Records</th><th className="text-right">Pages</th>
+                <th className="text-right">Streets</th><th className="text-right">Mapped</th><th>Main streets</th>
+              </tr></thead>
+              <tbody>
+                {folders.map((f,idx)=>(
+                  <tr key={idx}>
+                    <td>
+                      <input className="fi" style={{minWidth:180}} value={f.name}
+                        onChange={e=>setFolders(list=>list.map((x,i)=>i===idx?{...x,name:e.target.value}:x))}/>
+                    </td>
+                    <td>
+                      <input className="fi" style={{width:72,textTransform:'uppercase'}} maxLength={6}
+                        value={f.code||''}
+                        onChange={e=>setFolders(list=>list.map((x,i)=>i===idx?{...x,code:e.target.value.toUpperCase()}:x))}
+                        title="Short code printed in front of every Sr No on this sheet"/>
+                    </td>
+                    <td className="font-mono text-xs whitespace-nowrap">
+                      {f.records.length
+                        ? (srInfo.map.get(f.records[0].id)||'')+' – '+(srInfo.map.get(f.records[f.records.length-1].id)||'')
+                        : '—'}
+                    </td>
+                    <td>{f.cities.length>1? f.cities.length+' towns' : f.city}</td>
+                    <td className="text-right">{f.records.length}</td>
+                    <td className="text-right">{Math.ceil(f.records.length/(Math.max(1,parseInt(rowsPerPage,10)||11)))}</td>
+                    <td className="text-right">{f.streets.length}</td>
+                    <td className="text-right">
+                      {f.geo===f.records.length
+                        ? <span className="text-green-700">all</span>
+                        : <span className="text-yellow-700">{f.geo}</span>}
+                    </td>
+                    <td style={{maxWidth:340,overflow:'hidden',textOverflow:'ellipsis'}}
+                        title={f.streets.join(', ')}>{f.streets.slice(0,4).join(', ')}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ============================= IMPORT / EXPORT ============================= */
+function ImportExport({me,records,saveRecords}){
+  const [busy,setBusy]=useState(false);
+  const [msg,setMsg]=useState('');
+  const [mode,setMode]=useState('merge');
+
+  const onFile=async(e)=>{
+    const file=e.target.files&&e.target.files[0];
+    if(!file) return;
+    setBusy(true); setMsg('');
+    try{
+      const incoming=await readWorkbookRecords(file);
+      if(mode==='replace'){
+        const n=records.length;
+        if(!confirm('TRUNCATE AND RELOAD\n\nThis deletes all '+n+' record(s) held in this browser and '
+          +'loads the '+incoming.length+' row(s) from this file in their place.\n\n'
+          +'Any edits not present in this file are lost. Export a backup first.\n\nContinue?')) {
+          setBusy(false); e.target.value=''; return;
+        }
+        await saveRecords(incoming,{removed:n,onResult:d=>{
+          setMsg('Replaced the dataset — removed '+d.removed+' old record(s), loaded '+d.added+'.');
+        }});
+      }else{
+        const st=blankStats(); st.files=1;
+        const merged=mergeInto(records,incoming,file.name,null,st);
+        await saveRecords(merged);
+        setMsg('Loaded '+st.rows+' rows — '+st.added+' added, '+st.updated+' updated, '+st.unchanged+' unchanged.');
+      }
+    }catch(err){
+      console.error(err);
+      setMsg('Import failed: '+err.message);
+    }finally{
+      setBusy(false);
+      e.target.value='';
+    }
+  };
+
+  const scoped = (me.role==='admin'||!(me.assignedCities&&me.assignedCities.length))
+    ? records : records.filter(r=>me.assignedCities.includes(s(r.City)));
+
+  const exportXlsx=async()=>{
+    setBusy(true);
+    try{
+      const blob=await recordsToBlob(scoped);
+      const who = me.role==='admin' ? 'master' : slug(me.name);
+      downloadBlob(blob,'records-'+who+'-'+stamp()+'.xlsx');
+    }catch(err){ console.error(err); alert('Export failed: '+err.message); }
+    finally{ setBusy(false); }
+  };
+
+  const wipe=async()=>{
+    if(me.role!=='admin'){ alert('Only an admin can clear the data.'); return; }
+    const n=records.length;
+    if(!confirm('Delete ALL '+n+' record(s) from this browser? Export a backup first.')) return;
+    await saveRecords([]);
+    alert('Removed '+n+' record(s). Import a file to repopulate.');
+  };
+
+  return (
+    <div className="space-y-4 max-w-3xl">
+      <div className="bg-white rounded-lg shadow-sm p-5">
+        <h2 className="font-bold mb-2">Import Excel</h2>
+        <p className="text-sm text-gray-600 mb-4">
+          Rows matching an existing id, or Last name + First name + City, are updated; new rows are added.
+        </p>
+        {me.role==='admin' && (
+          <div className="mb-4 space-y-2">
+            <label className="flex items-start gap-2 text-sm">
+              <input type="radio" name="impmode" className="mt-1" checked={mode==='merge'}
+                onChange={()=>setMode('merge')}/>
+              <span><b>Merge</b> — update matching records, add new ones. Nothing is deleted.
+                Safe for a routine top-up.</span>
+            </label>
+            <label className="flex items-start gap-2 text-sm">
+              <input type="radio" name="impmode" className="mt-1" checked={mode==='replace'}
+                onChange={()=>setMode('replace')}/>
+              <span><b>Truncate and reload</b> — delete all {records.length} record(s) first, then load
+                this file as the entire dataset. Use when the file is the definitive version and you
+                want the database to match it exactly.</span>
+            </label>
+            {mode==='replace' && (
+              <div className="bg-red-50 border border-red-200 text-red-800 text-sm p-3 rounded">
+                Everyone's edits that aren't in this file will be gone, for all users, with no undo.
+                Export a backup first. Other people's browsers will notice and reload automatically.
+              </div>
+            )}
+          </div>
+        )}
+        <input id="fi" type="file" accept=".xlsx,.xls" className="hidden" onChange={onFile} disabled={busy}/>
+        <label htmlFor="fi" className="block border-2 border-dashed border-gray-300 rounded-lg p-8 text-center cursor-pointer hover:border-blue-400">
+          {busy ? <span><span className="spinner"></span> Working…</span> :
+            <span><i className="fas fa-cloud-arrow-up text-3xl text-gray-400 block mb-2"></i>Click to choose an .xlsx file</span>}
+        </label>
+        {msg && <p className="mt-3 text-sm text-gray-700">{msg}</p>}
+      </div>
+
+      {me.role==='admin' && (
+        <div className="bg-white rounded-lg shadow-sm p-5">
+          <h2 className="font-bold mb-2">Set blank Y/N fields to N</h2>
+          <p className="text-sm text-gray-600 mb-3">
+            The checkbox fields store Y or N. Records never opened in the editor still hold a blank,
+            which reads as unticked but isn't a recorded No. This fills those blanks in one pass.
+            Existing Y values, and legacy 1s, stay ticked. <b>Reviewed is set to N</b>, not Y — these
+            records haven't been looked at, and that is exactly what the column is for.
+          </p>
+          <button className="btn btn-secondary" disabled={busy} onClick={async()=>{
+            const updates=[];
+            const next=records.map(r=>{
+              const patch={};
+              YN_FIELDS.forEach(k=>{ if(s(r[k]).trim()===''){ patch[k]='N'; } });   // includes Reviewed -> N
+              if(!Object.keys(patch).length) return r;
+              updates.push({id:r.id,changes:patch});
+              return {...r,...patch};
+            });
+            if(!updates.length){ setMsg('Nothing to do — no blanks left in those fields.'); return; }
+            if(!confirm('Set blank boxes to N on '+updates.length+' record(s)?')) return;
+            setBusy(true);
+            await saveRecords(next,{bulk:updates});
+            setBusy(false);
+            setMsg('Filled blanks on '+updates.length+' record(s).');
+          }}>Fill blanks with N</button>
+        </div>
+      )}
+
+      <div className="bg-white rounded-lg shadow-sm p-5">
+        <h2 className="font-bold mb-2">Export Excel</h2>
+        <p className="text-sm text-gray-600 mb-4">
+          Downloads {scoped.length} record(s) with every column. Your records live only in this
+          browser, so export regularly — this file is the only backup.
+        </p>
+        <button className="btn btn-primary" onClick={exportXlsx} disabled={busy}><i className="fas fa-download mr-2"></i>Download .xlsx</button>
+      </div>
+
+      <div className="bg-white rounded-lg shadow-sm p-5">
+        <h2 className="font-bold mb-2">Danger zone</h2>
+        <button className="btn btn-danger" onClick={wipe}>Delete all records</button>
+        <p className="text-xs text-gray-500 mt-2">
+          Usually you want "Truncate and reload" above instead, which swaps the data in one step
+          rather than leaving a gap.
+        </p>
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<Boundary><App/></Boundary>);
+</script>
+</body>
+</html>
