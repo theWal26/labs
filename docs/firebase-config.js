@@ -10,11 +10,29 @@
 // filenames, but do not work around it.
 
 window.FIREBASE_CONFIG = {
-  apiKey: "PASTE_YOUR_API_KEY",
-  authDomain: "PASTE_YOUR_PROJECT.firebaseapp.com",
-  databaseURL: "https://PASTE_YOUR_PROJECT-default-rtdb.firebaseio.com",
-  projectId: "PASTE_YOUR_PROJECT",
-  storageBucket: "PASTE_YOUR_PROJECT.appspot.com",
-  messagingSenderId: "PASTE_SENDER_ID",
-  appId: "PASTE_APP_ID"
+  apiKey: "AIzaSyCRyJWnOWBiiuEWd3-d_EzSEbFIddXuNck",
+  authDomain: "data-management-app-3cc17.firebaseapp.com",
+  databaseURL: "https://data-management-app-3cc17-default-rtdb.firebaseio.com", 
+  projectId: "data-management-app-3cc17",
+  storageBucket: "data-management-app-3cc17.firebasestorage.app",
+  messagingSenderId: "537869211807",
+  appId: "1:537869211807:web:5b203e2d301409b82deaaa"
 };
+
+// Import the functions you need from the SDKs you need
+//import { initializeApp } from "firebase/app";
+// TODO: Add SDKs for Firebase products that you want to use
+// https://firebase.google.com/docs/web/setup#available-libraries
+
+// Your web app's Firebase configuration
+//const firebaseConfig = {
+  //apiKey: "AIzaSyCRyJWnOWBiiuEWd3-d_EzSEbFIddXuNck",
+  //authDomain: "data-management-app-3cc17.firebaseapp.com",
+  //projectId: "data-management-app-3cc17",
+  //storageBucket: "data-management-app-3cc17.firebasestorage.app",
+  //messagingSenderId: "537869211807",
+  //appId: "1:537869211807:web:5b203e2d301409b82deaaa"
+//};
+
+// Initialize Firebase
+//const app = initializeApp(firebaseConfig);
