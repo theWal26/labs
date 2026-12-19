@@ -1,0 +1,9 @@
+{
+  "name": "bergen-records",
+  "version": "2.0.0",
+  "description": "Shared records server for the Bergen NJ data app",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "dependencies": { "pg": "^8.11.3" },
+  "engines": { "node": ">=18" }
+}

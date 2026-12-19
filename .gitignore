@@ -1,0 +1,10 @@
+node_modules/
+data-store.json
+data-store.json.tmp
+users.json
+.DS_Store
+# Never commit a service-account key. The web config in docs/ is public by design;
+# a service-account JSON is not, and would hand over the whole database.
+*serviceAccount*.json
+firebase-adminsdk*.json
+.env
