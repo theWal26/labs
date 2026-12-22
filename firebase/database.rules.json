@@ -1,4 +1,4 @@
-// Realtime Database security rules — Bergen NJ records app
+// Realtime Database security rules — app
 //
 // Deny by default. Nothing is readable or writable unless a rule below allows it,
 // and every one of those rules requires the signed-in user's email to appear under
@@ -33,7 +33,7 @@
         ".write": "auth != null && auth.token.email != null && root.child('users').child(auth.token.email.toLowerCase().replace('.', ',')).child('role').val() === 'admin'",
         ".validate": "newData.hasChildren(['email', 'role']) && newData.child('email').isString() && newData.child('role').isString() && newData.child('role').val().matches(/^(admin|user)$/)",
 
-        // A map, not a list: { "PARAMUS": true }. Absent means every city.
+        // A map, not a list: { "CITY": true }. Absent means every city.
         "cities": {
           "$city": { ".validate": "newData.isBoolean()" }
         },

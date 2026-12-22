@@ -1,4 +1,4 @@
-# Bergen NJ records app
+# data-management-app
 
 Two ways to run the same app. Pick one; both are kept here.
 

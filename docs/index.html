@@ -2765,6 +2765,7 @@ function AnalyticsView({me,records}){
           <div className="ml-auto flex flex-wrap items-center gap-2">
             <PresetBar scope="analytics" me={me} capture={capturePreset} apply={applyPreset}
               hint="Saves the rules and the chart's break-down field."/>
+          <div className="ml-auto flex gap-2">
             <button className="btn btn-secondary btn-sm" onClick={addRule}><i className="fas fa-plus mr-1"></i>Add rule</button>
             {rules.length>0 && <button className="btn btn-secondary btn-sm" onClick={()=>setRules([])}>Reset</button>}
           </div>
