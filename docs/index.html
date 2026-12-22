@@ -162,7 +162,7 @@ const BASE_COLUMNS = [
     'Attends Kendra', 'Used to Attend', 'Not At Home Dates', 'Dates Visited', 'Comments',
     'family', 'language', 'star', 'youth', 'ni', 'lat', 'lng', 'verified', 'Reviewed',
     'assigned_user', 'tags', 'folder_custom', 'group_sr_no', 'folder_code', 'geo_accuracy',
-    'conflict_note', 'conflict_with', 'city_original',
+    'conflict_note', 'conflict_with', 'city_original', 'group_sr_no_original', 'addr_note',
     'pocketname', 'foldername', 'subfolder', 'username', 'pocketname2',
     'last_modified_by', 'last_modified_date'
 ];
@@ -798,15 +798,248 @@ function folderCode(name) {
 }
 // Numbers run continuously across every folder, so a Sr No identifies a record
 // in the whole grouped set, not just within its own sheet.
-function assignSrNos(folders, start, pad) {
+// A Sr No is a permanent reference. Once a record carries one it keeps it for
+// life, prefix included, so a number printed on a sheet always points at the
+// same household however the folders are rebuilt afterwards. Only records
+// without a number are given one, continuing past the highest already in use
+// anywhere in the dataset so a new number can never collide with an old one.
+// Pass the WHOLE dataset as allRecords, not just the records being grouped.
+function srNoSeq(v) { const m = /(\d+)\s*$/.exec(s(v)); return m ? (parseInt(m[1], 10) || 0) : 0; }
+/* ---------------- address sort key ----------------
+   Derived, never stored. Nothing here writes to a record, so a wrong rule is
+   fixed by changing the function and recomputing - the stored address always
+   stays exactly as imported, which is what a volunteer matches at the door. */
+const ADDR_NOISE = new Set(['1X', 'HM']); // meaningless trailing tokens, excluded from the key
+const DIR_TOKENS = { E: 'E', W: 'W', N: 'N', S: 'S', NE: 'NE', NW: 'NW', SE: 'SE', SW: 'SW',
+    EAST: 'E', WEST: 'W', NORTH: 'N', SOUTH: 'S' };
+// Suffixes are folded to one spelling, never dropped: MAIN ST and MAIN AVE are
+// different streets, so removing the suffix would merge them.
+const ST_SUFFIX = { RD: 'ROAD', ST: 'STREET', AVE: 'AVENUE', AV: 'AVENUE', DR: 'DRIVE', LN: 'LANE',
+    CT: 'COURT', PL: 'PLACE', BLVD: 'BOULEVARD', TER: 'TERRACE', TERR: 'TERRACE', CIR: 'CIRCLE',
+    PKWY: 'PARKWAY', PKY: 'PARKWAY', HWY: 'HIGHWAY', SQ: 'SQUARE', TPKE: 'TURNPIKE', EXT: 'EXTENSION' };
+const addrTokens = v => s(v).toUpperCase().replace(/[.,]/g, ' ').split(/\s+/).filter(Boolean);
+const isHouseNo = t => /^\d+(-\d+)?[A-Z]?$/.test(t); // 44, 11-06, 12A
+const isOrdinal = t => /^\d+(ST|ND|RD|TH)$/.test(t); // 6TH, 27TH - a street NAME
+// 11-06 is a Fair Lawn grid number, not a range: in 306 of 708 such rows the
+// second part is smaller than the first. Both parts sort as numbers.
+function houseParts(t) {
+    const u = s(t).toUpperCase().replace(/\s+/g, '');
+    // 44 | 11-06 | 12A | 344-A  — the last is a unit letter, not a second segment
+    const m = /^(\d+)(?:-(\d+))?(?:-?([A-Z]))?$/.exec(u);
+    if (!m)
+        return { nums: [Number.MAX_SAFE_INTEGER, -1], unit: u, bad: true };
+    return { nums: [parseInt(m[1], 10), m[2] === undefined ? -1 : parseInt(m[2], 10)], unit: m[3] || '', bad: false };
+}
+function addrKey(r) {
+    let numTok = addrTokens(r && r.Stnum), stTok = addrTokens(r && r.Street), dir = '';
+    // Anything the key had to read differently from how the fields are stored is
+    // recorded here. Nothing is rewritten - this is a flag for a human to look at.
+    const notes = [];
+    // Paramus stores "E 44 Century Road" as Stnum=E, Street=44 CENTURY ROAD.
+    if (numTok.length === 1 && DIR_TOKENS[numTok[0]]) {
+        dir = DIR_TOKENS[numTok[0]];
+        numTok = [];
+        notes.push('dir-from-stnum');
+    }
+    // A direction only belongs to the house number when a number follows it.
+    // WEST ENGLEWOOD AVE is a street name and must keep its first word.
+    if (stTok.length >= 2 && DIR_TOKENS[stTok[0]] && isHouseNo(stTok[1]) && !isOrdinal(stTok[1])) {
+        dir = dir || DIR_TOKENS[stTok[0]];
+        stTok = stTok.slice(1);
+        notes.push('dir-in-street');
+    }
+    let house = '';
+    if (numTok.length && /\d/.test(numTok.join('')))
+        house = numTok.join('');
+    else if (stTok.length && isHouseNo(stTok[0]) && !isOrdinal(stTok[0])) {
+        house = stTok[0];
+        stTok = stTok.slice(1);
+        notes.push('house-from-street');
+    }
+    const hp = houseParts(house);
+    let street = stTok.filter(t => !ADDR_NOISE.has(t)).map(t => ST_SUFFIX[t] || t).join(' ');
+    // Fully swapped fields: Stnum holds the name, Street holds only the number.
+    if (!street && numTok.length && !/\d/.test(numTok.join(''))) {
+        street = numTok.filter(t => !ADDR_NOISE.has(t)).map(t => ST_SUFFIX[t] || t).join(' ');
+        notes.push('fields-swapped');
+    }
+    if (hp.bad)
+        notes.push('house-unreadable');
+    if (!house && s(r && r.Street).trim())
+        notes.push('no-house-number');
+    return { city: normCity(r && r.City) || '(NO CITY)', street, nums: hp.nums, dir, unit: hp.unit,
+        bad: !!hp.bad || (house === '' && !!s(r && r.Street).trim()), note: notes.join(' ') };
+}
+function compareAddr(a, b) {
+    if (a.city !== b.city)
+        return a.city < b.city ? -1 : 1;
+    if (a.street !== b.street)
+        return a.street < b.street ? -1 : 1;
+    for (let i = 0; i < Math.max(a.nums.length, b.nums.length); i++) {
+        const x = a.nums[i] === undefined ? -1 : a.nums[i], y = b.nums[i] === undefined ? -1 : b.nums[i];
+        if (x !== y)
+            return x - y;
+    }
+    if (a.dir !== b.dir)
+        return a.dir < b.dir ? -1 : 1;
+    if (a.unit !== b.unit)
+        return a.unit < b.unit ? -1 : 1;
+    return 0;
+}
+/* ---------------- Sr No assignment by address ----------------
+   Each city runs its own sequence, so adding a town never disturbs another's
+   numbers. Records are ordered by the address key, not by folder membership,
+   so the sequence is something a person can follow. Tags exclude a record from
+   being ISSUED a number; they never take one away. */
+// folderCode squeezes a town to four letters, and across 206 towns that is not
+// unique: HILLSBOROUGH and HILLSDALE both give HLLS. A clash would restart a
+// second town's sequence on top of the first. Clashing towns get a two-character
+// tag derived from the town name itself, so the code never depends on iteration
+// order or on which other towns happen to exist.
+function cityTag(name) {
+    let h = 0;
+    const u = s(name).toUpperCase();
+    for (let i = 0; i < u.length; i++) {
+        h = (h * 31 + u.charCodeAt(i)) >>> 0;
+    }
+    return (h % 1296).toString(36).toUpperCase().padStart(2, '0');
+}
+function cityCodeMap(cities) {
+    const byBase = new Map();
+    cities.forEach(c => { const b = folderCode(c); if (!byBase.has(b))
+        byBase.set(b, []); byBase.get(b).push(c); });
+    const map = new Map(), clashes = [];
+    byBase.forEach((list, base) => {
+        if (list.length === 1) {
+            map.set(list[0], base);
+            return;
+        }
+        clashes.push({ base, cities: [...list].sort() });
+        list.forEach(c => map.set(c, base + cityTag(c)));
+    });
+    return { map, clashes };
+}
+function planSrNos(records, opts) {
+    const pad = Math.max(1, parseInt(opts && opts.pad, 10) || 4);
+    const renumber = !!(opts && opts.renumber);
+    const skip = new Set((((opts && opts.excludeTags) || [])).map(t => s(t).trim().toLowerCase()).filter(Boolean));
+    const excluded = r => {
+        if (!skip.size)
+            return false;
+        return s(r.tags).split(TAG_DELIM).map(t => t.trim().toLowerCase()).some(t => skip.has(t));
+    };
     const map = new Map();
-    let n = Math.max(1, parseInt(start, 10) || 1);
+    const perCity = [];
+    let issued = 0, kept = 0, changed = 0, skipped = 0, unreadable = 0;
+    const flagged = [];
+    const byCity = new Map();
+    const codes = cityCodeMap([...new Set(records.map(r => addrKey(r).city))]);
+    records.forEach(r => {
+        const k = addrKey(r);
+        const c = k.city;
+        if (k.bad)
+            unreadable++; // sorts last; still gets a number
+        if (k.note)
+            flagged.push({ r, k });
+        if (!byCity.has(c))
+            byCity.set(c, []);
+        byCity.get(c).push({ r, k });
+    });
+    [...byCity.keys()].sort().forEach(city => {
+        const rows = byCity.get(city);
+        rows.sort((a, b) => compareAddr(a.k, b.k));
+        // A town that has already issued numbers keeps the prefix those numbers use,
+        // so its sequence never splits across two codes.
+        const inUse = rows.map(({ r }) => s(r.group_sr_no).trim()).filter(Boolean)
+            .map(v => v.slice(0, v.lastIndexOf('-'))).filter(Boolean);
+        const code = inUse.length ? inUse[0] : (codes.map.get(city) || folderCode(city));
+        const used = new Set(), taken = new Set();
+        let maxN = 0;
+        if (!renumber)
+            rows.forEach(({ r }) => {
+                const v = s(r.group_sr_no).trim();
+                if (v) {
+                    used.add(v);
+                    taken.add(srNoSeq(v));
+                    maxN = Math.max(maxN, srNoSeq(v));
+                }
+            });
+        let n = renumber ? 1 : maxN + 1;
+        let ci = 0, ck = 0, cs = 0, first = '', last = '';
+        rows.forEach(({ r }) => {
+            const have = s(r.group_sr_no).trim();
+            if (!renumber && have) {
+                map.set(r.id, have);
+                ck++;
+                kept++;
+                return;
+            }
+            if (excluded(r)) {
+                if (have)
+                    map.set(r.id, have);
+                cs++;
+                skipped++;
+                return;
+            }
+            let cand;
+            do {
+                cand = code + '-' + String(n).padStart(pad, '0');
+                n++;
+            } while (used.has(cand));
+            used.add(cand);
+            map.set(r.id, cand);
+            if (!first)
+                first = cand;
+            last = cand;
+            ci++;
+            issued++;
+            if (have && have !== cand)
+                changed++;
+        });
+        if (ci || ck || cs)
+            perCity.push({ city, code, issued: ci, kept: ck, skipped: cs, first, last, total: rows.length });
+    });
+    const noteCounts = {};
+    flagged.forEach(({ k }) => k.note.split(' ').forEach(n => { noteCounts[n] = (noteCounts[n] || 0) + 1; }));
+    return { map, perCity, issued, kept, changed, skipped, unreadable,
+        codeClashes: codes.clashes, flagged, noteCounts };
+}
+function assignSrNos(folders, start, pad, allRecords) {
+    const map = new Map();
     const width = Math.max(1, parseInt(pad, 10) || 3);
+    const used = new Set();
+    let maxN = 0;
+    (allRecords || []).forEach(r => {
+        const v = s(r.group_sr_no).trim();
+        if (!v)
+            return;
+        used.add(v);
+        maxN = Math.max(maxN, srNoSeq(v));
+    });
+    let n = Math.max(maxN + 1, Math.max(1, parseInt(start, 10) || 1));
+    let kept = 0, fresh = 0, moved = 0;
     folders.forEach(f => {
         const code = s(f.code).trim() || folderCode(f.name);
-        f.records.forEach(r => { map.set(r.id, code + '-' + String(n).padStart(width, '0')); n++; });
+        f.records.forEach(r => {
+            const have = s(r.group_sr_no).trim();
+            if (have) {
+                map.set(r.id, have);
+                kept++;
+                if (have.indexOf(code + '-') !== 0)
+                    moved++; // kept its number, sits in another folder now
+                return;
+            }
+            let cand;
+            do {
+                cand = code + '-' + String(n).padStart(width, '0');
+                n++;
+            } while (used.has(cand));
+            used.add(cand);
+            map.set(r.id, cand);
+            fresh++;
+        });
     });
-    return { map, next: n };
+    return { map, next: n, kept, fresh, moved };
 }
 function buildFolders(list, opts) {
     const { strategy, maxSize, poolUnder } = opts;
@@ -3245,6 +3478,10 @@ function GroupsView({ me, records, saveRecords }) {
     const [prefill, setPrefill] = useState(true);
     const [folders, setFolders] = useState(null);
     const [clearOthers, setClearOthers] = useState(false);
+    const [srPadA, setSrPadA] = useState('4');
+    const [srExclude, setSrExclude] = useState('duplicate');
+    const [srRenumber, setSrRenumber] = useState(false);
+    const [srPreview, setSrPreview] = useState(null);
     const [busy, setBusy] = useState('');
     const [msg, setMsg] = useState('');
     // A saved filter here covers the rule set and how rules combine — not the
@@ -3293,6 +3530,84 @@ function GroupsView({ me, records, saveRecords }) {
         });
         return { merges, affected, cities: variants.size };
     }, [records]);
+    /* ---- Sr No assignment, triggered explicitly ---- */
+    const srOpts = () => ({ pad: srPadA, renumber: srRenumber,
+        excludeTags: s(srExclude).split(',').map(t => t.trim()).filter(Boolean) });
+    const previewSrNos = () => {
+        const plan = planSrNos(records, srOpts());
+        setSrPreview(plan);
+        setMsg(plan.issued ? 'Preview only — nothing written yet. Review below, then confirm.'
+            : 'Every eligible record already has a Sr No. Nothing to issue.');
+    };
+    const commitSrNos = async () => {
+        const plan = srPreview || planSrNos(records, srOpts());
+        if (!plan.issued) {
+            setMsg('Nothing to issue.');
+            return;
+        }
+        if (!confirm('Write ' + plan.issued + ' Sr No(s)?'
+            + (plan.changed ? '\n\n' + plan.changed + ' record(s) already had a different number. The old value '
+                + 'is kept in group_sr_no_original, but anything already printed will no longer match.' : '')
+            + '\n\nThis cannot be undone from here.'))
+            return;
+        setBusy('srno');
+        setMsg('');
+        try {
+            const updates = [];
+            const next = records.map(r => {
+                const want = plan.map.get(r.id);
+                if (!want)
+                    return r;
+                const have = s(r.group_sr_no).trim();
+                if (have === want)
+                    return r;
+                const changes = { group_sr_no: want };
+                // A flag for review, not a change to the address. Cleared once it no
+                // longer applies, so a record you have fixed stops being listed.
+                const note = addrKey(r).note;
+                if (s(r.addr_note) !== note)
+                    changes.addr_note = note;
+                // Keep the first value we ever overwrite, never a later rewrite of it.
+                if (have && !s(r.group_sr_no_original).trim())
+                    changes.group_sr_no_original = have;
+                updates.push({ id: r.id, changes });
+                return { ...r, ...changes };
+            });
+            await saveRecords(next, { bulk: updates });
+            setSrPreview(null);
+            setMsg('Assigned ' + plan.issued + ' Sr No(s) across ' + plan.perCity.length + ' city/cities'
+                + (plan.changed ? '. ' + plan.changed + ' previous number(s) saved to group_sr_no_original' : '')
+                + (plan.skipped ? '. ' + plan.skipped + ' skipped by tag' : '') + '.');
+        }
+        catch (e) {
+            setMsg('Assignment failed: ' + e.message);
+        }
+        finally {
+            setBusy('');
+        }
+    };
+    const downloadReview = async () => {
+        const plan = srPreview || planSrNos(records, srOpts());
+        if (!plan.flagged.length) {
+            setMsg('Nothing flagged for review.');
+            return;
+        }
+        setBusy('review');
+        try {
+            const ids = new Set(plan.flagged.map(f => f.r.id));
+            const rows = records.filter(r => ids.has(r.id))
+                .map(r => ({ ...r, addr_note: addrKey(r).note, group_sr_no: plan.map.get(r.id) || s(r.group_sr_no) }));
+            const blob = await recordsToBlob(rows);
+            downloadBlob(blob, 'address-review-' + stamp() + '.xlsx');
+            setMsg(rows.length + ' record(s) exported for review. Nothing was changed.');
+        }
+        catch (e) {
+            setMsg('Could not build the review file: ' + e.message);
+        }
+        finally {
+            setBusy('');
+        }
+    };
     const normalizeCities = async () => {
         setBusy('city');
         setMsg('');
@@ -3361,6 +3676,41 @@ function GroupsView({ me, records, saveRecords }) {
             }
         }, 30);
     };
+    // The only way a Sr No is ever taken away. Deliberately separate from Apply
+    // and confirmed, because anything already printed stops matching.
+    const releaseSrNos = async () => {
+        if (!folders)
+            return;
+        const ids = new Set();
+        folders.forEach(f => f.records.forEach(r => { if (s(r.group_sr_no).trim())
+            ids.add(r.id); }));
+        if (!ids.size) {
+            setMsg('None of these records has a Sr No to release.');
+            return;
+        }
+        if (!confirm('Clear the Sr No on ' + ids.size + ' record(s) in this build?\n\n'
+            + 'They will be given new numbers on the next Apply. Any sheet already printed '
+            + 'will no longer match. This cannot be undone.'))
+            return;
+        setBusy('release');
+        try {
+            const updates = [];
+            const next = records.map(r => {
+                if (!ids.has(r.id))
+                    return r;
+                updates.push({ id: r.id, changes: { group_sr_no: '' } });
+                return { ...r, group_sr_no: '' };
+            });
+            await saveRecords(next, { bulk: updates });
+            setMsg('Released ' + ids.size + ' Sr No(s). Apply again to issue fresh ones.');
+        }
+        catch (e) {
+            setMsg('Could not release: ' + e.message);
+        }
+        finally {
+            setBusy('');
+        }
+    };
     const apply = async () => {
         if (!folders)
             return;
@@ -3390,9 +3740,10 @@ function GroupsView({ me, records, saveRecords }) {
                         updates.push({ id: r.id, changes });
                     return { ...r, ...want };
                 }
-                if (clearOthers && (s(r.folder_custom) !== '' || s(r.group_sr_no) !== '')) {
-                    updates.push({ id: r.id, changes: { folder_custom: '', group_sr_no: '', folder_code: '' } });
-                    return { ...r, folder_custom: '', group_sr_no: '', folder_code: '' };
+                // Folder membership is rebuilt freely; the Sr No is not, so it stays.
+                if (clearOthers && (s(r.folder_custom) !== '' || s(r.folder_code) !== '')) {
+                    updates.push({ id: r.id, changes: { folder_custom: '', folder_code: '' } });
+                    return { ...r, folder_custom: '', folder_code: '' };
                 }
                 return r;
             });
@@ -3400,8 +3751,14 @@ function GroupsView({ me, records, saveRecords }) {
             const lastF = folders[folders.length - 1];
             const first = srInfo.map.get(folders[0].records[0].id) || '';
             const last = lastF.records.length ? (srInfo.map.get(lastF.records[lastF.records.length - 1].id) || '') : first;
-            setMsg('Applied — ' + map.size + ' record(s) now carry a folder and a Sr No ('
-                + first + ' through ' + last + '). Print sheets can be exported below.');
+            const parts = ['Applied to ' + map.size + ' record(s).'];
+            if (srInfo.fresh)
+                parts.push(srInfo.fresh + ' new Sr No' + (srInfo.fresh === 1 ? '' : 's') + ' issued.');
+            if (srInfo.kept)
+                parts.push(srInfo.kept + ' kept the number ' + (srInfo.kept === 1 ? 'it' : 'they') + ' already had.');
+            if (srInfo.moved)
+                parts.push(srInfo.moved + ' of those sit in a folder whose code differs from their number.');
+            setMsg(parts.join(' ') + ' Print sheets can be exported below.');
         }
         catch (e) {
             setMsg('Apply failed: ' + e.message);
@@ -3412,7 +3769,8 @@ function GroupsView({ me, records, saveRecords }) {
     };
     // One source of truth for the numbers: Apply writes these into the dataset and
     // the print sheets show the same ones.
-    const srInfo = useMemo(() => folders ? assignSrNos(folders, srStart, srPad) : { map: new Map(), next: 0 }, [folders, srStart, srPad]);
+    const srInfo = useMemo(() => folders ? assignSrNos(folders, srStart, srPad, records)
+        : { map: new Map(), next: 0, kept: 0, fresh: 0, moved: 0 }, [folders, srStart, srPad, records]);
     const exportSheets = async () => {
         if (!folders)
             return;
@@ -3446,6 +3804,87 @@ function GroupsView({ me, records, saveRecords }) {
     const sizes = folders ? folders.map(f => f.records.length) : [];
     const covered = sizes.reduce((a, b) => a + b, 0);
     return (React.createElement("div", { className: "space-y-4" },
+        React.createElement("div", { className: "bg-white rounded-lg shadow-sm p-5" },
+            React.createElement("h2", { className: "font-bold mb-1" }, "Sr No \u2014 permanent reference numbers"),
+            React.createElement("p", { className: "text-sm text-gray-600 mb-3" }, "Numbers are issued per city in address order (street name, then house number), independently of folders. Once a record has a number it keeps it; building folders never changes it. Run this when new records have been imported."),
+            React.createElement("div", { className: "grid grid-cols-1 md:grid-cols-3 gap-4 mb-3" },
+                React.createElement("div", null,
+                    React.createElement("label", { className: "lbl" }, "Digits"),
+                    React.createElement("input", { className: "form-input", value: srPadA, onChange: e => { setSrPadA(e.target.value.replace(/[^0-9]/g, '')); setSrPreview(null); } }),
+                    React.createElement("p", { className: "text-xs text-gray-500 mt-1" }, "4 gives FRLN-0042.")),
+                React.createElement("div", null,
+                    React.createElement("label", { className: "lbl" }, "Skip records tagged"),
+                    React.createElement("input", { className: "form-input", value: srExclude, onChange: e => { setSrExclude(e.target.value); setSrPreview(null); }, placeholder: "duplicate" }),
+                    React.createElement("p", { className: "text-xs text-gray-500 mt-1" }, "Comma separated. Tags decide whether a number is issued, never whether one is kept.")),
+                React.createElement("div", null,
+                    React.createElement("label", { className: "lbl" }, "Mode"),
+                    React.createElement("label", { className: "flex items-start gap-2 text-sm pt-2" },
+                        React.createElement("input", { type: "checkbox", className: "mt-0.5", checked: srRenumber, onChange: e => { setSrRenumber(e.target.checked); setSrPreview(null); } }),
+                        React.createElement("span", null,
+                            "Renumber everything",
+                            React.createElement("span", { className: "block text-xs text-gray-500" }, "Off: only records with no number. On: a clean run in address order \u2014 migration only."))))),
+            srPreview && (React.createElement("div", { className: "border rounded-lg overflow-auto max-h-64 mb-3" },
+                React.createElement("table", { className: "tbl text-sm w-full" },
+                    React.createElement("thead", null,
+                        React.createElement("tr", null,
+                            React.createElement("th", null, "City"),
+                            React.createElement("th", null, "Code"),
+                            React.createElement("th", { className: "text-right" }, "To issue"),
+                            React.createElement("th", { className: "text-right" }, "Keeping"),
+                            React.createElement("th", { className: "text-right" }, "Skipped"),
+                            React.createElement("th", null, "Range"))),
+                    React.createElement("tbody", null, srPreview.perCity.map(c => (React.createElement("tr", { key: c.city },
+                        React.createElement("td", null, c.city),
+                        React.createElement("td", { className: "font-mono text-xs" }, c.code),
+                        React.createElement("td", { className: "text-right" }, c.issued),
+                        React.createElement("td", { className: "text-right" }, c.kept),
+                        React.createElement("td", { className: "text-right" }, c.skipped),
+                        React.createElement("td", { className: "font-mono text-xs" }, c.first ? c.first + ' → ' + c.last : '—')))))))),
+            srPreview && srPreview.codeClashes && srPreview.codeClashes.length > 0 && (React.createElement("div", { className: "text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded p-2 mb-3" },
+                React.createElement("b", null,
+                    srPreview.codeClashes.length,
+                    " four-letter code(s) are shared by more than one town."),
+                ' ',
+                "Each town still gets a unique prefix, but where these are really one town misspelled, it will run two separate sequences. Worth tidying the city names first.",
+                React.createElement("div", { className: "mt-1 max-h-24 overflow-auto text-xs" }, srPreview.codeClashes.slice(0, 8).map(c => (React.createElement("div", { key: c.base },
+                    React.createElement("span", { className: "font-mono" }, c.base),
+                    ' — ',
+                    c.cities.join(' | '))))))),
+            srPreview && srPreview.flagged && srPreview.flagged.length > 0 && (React.createElement("div", { className: "text-sm bg-gray-50 border rounded p-2 mb-3" },
+                React.createElement("b", null,
+                    srPreview.flagged.length,
+                    " address(es) were read differently from how they are stored."),
+                ' ',
+                "No address is ever rewritten \u2014 these are flagged in the",
+                ' ',
+                React.createElement("span", { className: "font-mono text-xs" }, "addr_note"),
+                " column so you can filter them in Records.",
+                React.createElement("div", { className: "mt-1 text-xs text-gray-600" }, Object.entries(srPreview.noteCounts).map(([n, c]) => (React.createElement("span", { key: n, className: "inline-block mr-3" },
+                    React.createElement("span", { className: "font-mono" }, n),
+                    " ",
+                    c)))),
+                React.createElement("button", { className: "btn btn-secondary btn-sm mt-2", disabled: !!busy, onClick: downloadReview }, busy === 'review' ? React.createElement("span", null,
+                    React.createElement("span", { className: "spinner" }),
+                    " Building\u2026")
+                    : React.createElement("span", null,
+                        React.createElement("i", { className: "fas fa-download mr-1" }),
+                        "Download review list")))),
+            srPreview && srPreview.unreadable > 0 && (React.createElement("p", { className: "text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded p-2 mb-3" },
+                srPreview.unreadable,
+                " record(s) have a house number this cannot read \u2014 most often a Fair Lawn grid number such as 10-14 that Excel turned into a date. They still receive a number, but sort to the end of their street. Worth repairing at the source and re-running.")),
+            srPreview && srPreview.changed > 0 && (React.createElement("p", { className: "text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded p-2 mb-3" },
+                srPreview.changed,
+                " record(s) already carry a different number. Their old value will be saved to ",
+                React.createElement("span", { className: "font-mono text-xs" }, "group_sr_no_original"),
+                ", but any sheet already printed will stop matching.")),
+            React.createElement("div", { className: "flex flex-wrap gap-2" },
+                React.createElement("button", { className: "btn btn-secondary", disabled: !!busy, onClick: previewSrNos },
+                    React.createElement("i", { className: "fas fa-eye mr-1" }),
+                    "Preview"),
+                React.createElement("button", { className: "btn btn-primary", disabled: !!busy || !srPreview || !srPreview.issued, onClick: commitSrNos }, busy === 'srno' ? React.createElement("span", null,
+                    React.createElement("span", { className: "spinner", style: { borderTopColor: '#fff' } }),
+                    " Assigning\u2026")
+                    : 'Assign Sr Nos'))),
         cityIssues.merges.length > 0 && (React.createElement("div", { className: "bg-white rounded-lg shadow-sm p-5 border-l-4 border-yellow-400" },
             React.createElement("h2", { className: "font-bold mb-1" }, "City names need tidying first"),
             React.createElement("p", { className: "text-sm text-gray-600 mb-3" },
@@ -3552,11 +3991,23 @@ function GroupsView({ me, records, saveRecords }) {
                 rules.length === 0 && /\{filter\}/.test(nameTemplate) && (React.createElement("p", { className: "text-xs text-yellow-700 mt-2" },
                     '{filter}',
                     " is empty because no filter rules are set above."))),
+            folders && (srInfo.kept > 0 || srInfo.fresh > 0) && (React.createElement("div", { className: "mt-4 text-sm border rounded-lg p-3 bg-blue-50 border-blue-200" },
+                React.createElement("b", null, "Sr No is permanent."),
+                ' ',
+                srInfo.kept > 0 && React.createElement("span", null,
+                    srInfo.kept,
+                    " record(s) already have one and will keep it. "),
+                srInfo.fresh > 0 && React.createElement("span", null,
+                    srInfo.fresh,
+                    " will be issued a new one. "),
+                srInfo.moved > 0 && (React.createElement("span", { className: "block mt-1 text-amber-800" },
+                    srInfo.moved,
+                    " record(s) have moved to a folder whose code differs from their number \u2014 they keep the original number, so it still matches anything printed earlier.")))),
             React.createElement("div", { className: "mt-4 pt-4 border-t grid grid-cols-1 md:grid-cols-4 gap-4" },
                 React.createElement("div", null,
-                    React.createElement("label", { className: "lbl" }, "Sr No starts at"),
+                    React.createElement("label", { className: "lbl" }, "First Sr No to issue"),
                     React.createElement("input", { className: "form-input", value: srStart, onChange: e => setSrStart(e.target.value.replace(/[^0-9]/g, '')) }),
-                    React.createElement("p", { className: "text-xs text-gray-500 mt-1" }, "Carry on from your last round rather than restarting.")),
+                    React.createElement("p", { className: "text-xs text-gray-500 mt-1" }, "Used only for records that have no number yet, and only if it is higher than every number already issued.")),
                 React.createElement("div", null,
                     React.createElement("label", { className: "lbl" }, "Digits"),
                     React.createElement("input", { className: "form-input", value: srPad, onChange: e => setSrPad(e.target.value.replace(/[^0-9]/g, '')) }),
@@ -3594,7 +4045,10 @@ function GroupsView({ me, records, saveRecords }) {
                 React.createElement("div", { className: "flex items-center gap-3" },
                     React.createElement("label", { className: "flex items-center gap-2 text-sm" },
                         React.createElement("input", { type: "checkbox", checked: clearOthers, onChange: e => setClearOthers(e.target.checked) }),
-                        "Clear folders on records outside this set"),
+                        React.createElement("span", { title: "Sr No is never cleared by this - only folder name and code" }, "Clear folders on records outside this set")),
+                    React.createElement("button", { className: "btn btn-secondary", disabled: !!busy || !folders, onClick: releaseSrNos, title: "Clear Sr No on these records so the next Apply issues new ones" }, busy === 'release' ? React.createElement("span", null,
+                        React.createElement("span", { className: "spinner" }),
+                        " Releasing\u2026") : 'Release Sr Nos…'),
                     React.createElement("button", { className: "btn btn-primary", disabled: !!busy, onClick: apply }, busy === 'apply' ? React.createElement("span", null,
                         React.createElement("span", { className: "spinner", style: { borderTopColor: '#fff' } }),
                         " Applying\u2026")
