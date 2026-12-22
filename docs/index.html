@@ -978,7 +978,15 @@ function App(){
         // The allowlist decides whether this account may see anything at all.
         const snap=await fbDb.ref('users/'+emailKey(user.email)).once('value');
         const v=snap.val();
-        if(!v){ setBoot({phase:'notAllowed',email:user.email}); setMe(null); return; }
+        if(!v){
+          // Nobody is on the allowlist yet, so this is a brand-new database and
+          // the first person signing in sets themselves up as admin. The rules
+          // allow this only while /users is entirely empty.
+          let empty=false;
+          try{ empty = !(await fbDb.ref('users').once('value')).exists(); }catch(e){}
+          setBoot(empty ? {phase:'claimAdmin',email:user.email} : {phase:'notAllowed',email:user.email});
+          setMe(null); return;
+        }
         const profile={
           email:(v.email||user.email).toLowerCase(),
           name:v.name||user.email,
@@ -1079,6 +1087,10 @@ function App(){
     return <div className="flex items-center justify-center h-screen"><div className="spinner"></div></div>;
 
   if(boot.phase==='noConfig') return <NeedsConfig/>;
+  if(boot.phase==='claimAdmin')
+    return <ClaimAdmin email={boot.email}
+      onDone={()=>{ const u=fbAuth.currentUser; if(u) fbAuth.updateCurrentUser(u).catch(()=>{}); window.location.reload(); }}
+      onCancel={()=>fbAuth.signOut()}/>;
   if(boot.phase==='notAllowed') return <NotAllowed email={boot.email} onBack={()=>fbAuth.signOut()}/>;
   if(boot.phase==='error')
     return <div className="flex items-center justify-center h-screen p-6">
@@ -1108,6 +1120,7 @@ function App(){
         </div>
         <div className="px-6 flex gap-1 border-b">
           <button className={'tab'+(view==='records'?' active':'')} onClick={()=>setView('records')}><i className="fas fa-table mr-2"></i>Records</button>
+          <button className={'tab'+(view==='analytics'?' active':'')} onClick={()=>setView('analytics')}><i className="fas fa-chart-pie mr-2"></i>Analytics</button>
           <button className={'tab'+(view==='io'?' active':'')} onClick={()=>setView('io')}><i className="fas fa-exchange-alt mr-2"></i>Import / Export</button>
           {isAdmin && <button className={'tab'+(view==='groups'?' active':'')} onClick={()=>setView('groups')}><i className="fas fa-folder-tree mr-2"></i>Groups</button>}
           {isAdmin && <button className={'tab'+(view==='admin'?' active':'')} onClick={()=>setView('admin')}><i className="fas fa-users mr-2"></i>Admin</button>}
@@ -1123,8 +1136,9 @@ function App(){
 
       <main className="p-4">
         {view==='records' && <RecordsView me={me} records={records} saveRecords={saveRecords}/>}
+        {view==='analytics' && <AnalyticsView me={me} records={records}/>}
         {view==='io' && <ImportExport me={me} records={records} saveRecords={saveRecords}/>}
-        {view==='groups' && isAdmin && <GroupsView records={records} saveRecords={saveRecords}/>}
+        {view==='groups' && isAdmin && <GroupsView me={me} records={records} saveRecords={saveRecords}/>}
         {view==='admin' && isAdmin && <AdminPanel me={me} users={users} refreshUsers={refreshUsers} records={records} saveRecords={saveRecords}/>}
       </main>
 
@@ -1148,6 +1162,53 @@ function NeedsConfig(){
         </p>
         <p className="text-sm text-gray-600">
           Until then this page has nothing to connect to. No records are stored in the page itself.
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function ClaimAdmin({email,onDone,onCancel}){
+  const [name,setName]=useState('');
+  const [busy,setBusy]=useState(false);
+  const [err,setErr]=useState('');
+  const claim=async()=>{
+    setErr(''); setBusy(true);
+    try{
+      await fbPutUser({name:name.trim()||email,email,role:'admin',assignedCities:[]});
+      onDone();
+    }catch(e){
+      setErr((e&&e.message)||String(e));
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="flex items-center justify-center min-h-screen p-6">
+      <div className="bg-white rounded-xl shadow-lg p-8 w-full max-w-lg">
+        <h1 className="text-xl font-bold mb-2">Set up the first admin</h1>
+        <p className="text-sm text-gray-700 mb-4">
+          Nobody has access to this database yet. Because you are the first person to sign in,
+          you can make yourself the admin — then everyone else is added from the Admin tab.
+        </p>
+        <p className="text-sm text-gray-700 mb-4">
+          You are signed in as <b>{email}</b>.
+        </p>
+        {err && <div className="bg-red-50 border border-red-200 text-red-700 text-sm px-3 py-2 rounded mb-4">{err}</div>}
+        <div className="mb-5">
+          <label className="lbl">Your name</label>
+          <input className="form-input" value={name} onChange={e=>setName(e.target.value)}
+            placeholder="Shown next to your edits" onKeyDown={e=>e.key==='Enter'&&claim()}/>
+        </div>
+        <div className="flex gap-2">
+          <button className="btn btn-primary" disabled={busy} onClick={claim}>
+            {busy? <span><span className="spinner" style={{borderTopColor:'#fff'}}></span> Setting up…</span>
+                 : 'Make me the admin'}
+          </button>
+          <button className="btn btn-secondary" disabled={busy} onClick={onCancel}>Sign out</button>
+        </div>
+        <p className="text-xs text-gray-500 mt-5">
+          This screen appears only while the access list is empty. Once you claim it, it can never
+          appear again — anyone else signing in is turned away until you add them.
         </p>
       </div>
     </div>
@@ -1393,6 +1454,299 @@ function ChangeLogPanel({log,onUndo,onClose}){
   );
 }
 
+/* ======================= SAVED FILTERS (PRESETS) =======================
+   Three lists per tab: presets the signed-in person saved for themselves,
+   presets an admin published for everyone, and — for admins only — every
+   other user's saved filters, which an admin can apply, rename, delete or
+   publish to everyone. Personal presets live under /prefs/<email-key>;
+   shared ones under /meta, which everyone reads and only admins write.
+   PRESET_STORE is the only part that differs between builds. */
+
+const newPresetId = () => 'p'+Date.now().toString(36)+Math.random().toString(36).slice(2,8);
+const emailFromKey = k => String(k||'').split(',').join('.');
+
+// The payload travels as a JSON string. Realtime Database keys may not contain
+// . $ # [ ] / and column names like "Sr. No." are full of dots; serialising
+// sidesteps key escaping, empty-object pruning and array/object coercion at once.
+const packPreset = p => ({
+  id:p.id, name:p.name, scope:p.scope, by:p.by||'', at:p.at||'',
+  data:JSON.stringify(p.data||{})
+});
+function unpackPreset(id,v){
+  if(!v||typeof v!=='object') return null;
+  let data={};
+  try{ data=JSON.parse(v.data||'{}')||{}; }catch(e){ data={}; }   // one bad row must not break the list
+  return {id, name:s(v.name)||'(unnamed)', scope:s(v.scope), by:s(v.by), at:s(v.at), data};
+}
+function presetsFromValue(v){
+  if(!v||typeof v!=='object') return [];
+  return Object.keys(v).map(k=>unpackPreset(k,v[k])).filter(Boolean)
+    .sort((a,b)=>a.name.localeCompare(b.name,undefined,{sensitivity:'base'}));
+}
+function presetError(e){
+  const m=(e&&(e.message||e.code))||String(e);
+  if(/permission|denied/i.test(m))
+    return 'Saved filters need the /prefs rule. Republish firebase/database.rules.json in the Firebase console, then reload.';
+  return m;
+}
+// A one-line description of what a stored filter actually does, so an admin can
+// tell two of someone else's presets apart without applying them.
+function describePreset(p){
+  const d=p.data||{};
+  const bits=[];
+  if(Array.isArray(d.rules)&&d.rules.length){
+    bits.push(d.rules.slice(0,3).map(r=>{
+      if(r.mode==='in'||r.mode==='notin')
+        return s(r.field)+(r.mode==='notin'?' ∉ ':' ∈ ')+(Array.isArray(r.values)?r.values.slice(0,3).join('/'):'');
+      return (r.mode==='exclude'?'not ':'')+s(r.field)+' '+s(r.op)+' '+s(r.value);
+    }).join('; '));
+    if(d.rules.length>3) bits.push('+'+(d.rules.length-3)+' more');
+  }
+  if(d.colFilters&&typeof d.colFilters==='object'){
+    const ks=Object.keys(d.colFilters).filter(k=>s(d.colFilters[k]).trim()!=='');
+    if(ks.length) bits.push(ks.slice(0,4).join(', ')+(ks.length>4?' +'+(ks.length-4):''));
+  }
+  if(s(d.search)) bits.push('search "'+s(d.search)+'"');
+  if(d.anyMode) bits.push('match any');
+  if(s(d.limit)) bits.push('cap '+s(d.limit));
+  if(s(d.groupBy)) bits.push('by '+s(d.groupBy));
+  return bits.join(' · ') || 'no filters — shows everything';
+}
+
+function PresetBar({scope,me,capture,apply,hint}){
+  const [mine,setMine]=useState([]);
+  const [shared,setShared]=useState([]);
+  const [others,setOthers]=useState([]);       // admin only: [{ukey,email,presets}]
+  const [open,setOpen]=useState(false);
+  const [naming,setNaming]=useState(false);
+  const [showOthers,setShowOthers]=useState(false);
+  const [name,setName]=useState('');
+  const [shareIt,setShareIt]=useState(false);
+  const [busy,setBusy]=useState(false);
+  const [err,setErr]=useState('');
+  const [note,setNote]=useState('');
+  const isAdmin=me.role==='admin';
+
+  const reload=async()=>{
+    try{
+      const [a,b]=await Promise.all([
+        PRESET_STORE.loadMine(me.email).catch(()=>null),
+        PRESET_STORE.loadShared().catch(()=>[])
+      ]);
+      if(a===null) throw new Error('permission_denied');
+      setMine(a.filter(p=>p.scope===scope));
+      setShared((b||[]).filter(p=>p.scope===scope));
+      if(isAdmin && PRESET_STORE.loadAll){
+        const all=await PRESET_STORE.loadAll().catch(()=>[]);
+        setOthers((all||[])
+          .filter(g=>String(g.email||'').toLowerCase()!==String(me.email||'').toLowerCase())
+          .map(g=>({...g,presets:g.presets.filter(p=>p.scope===scope)}))
+          .filter(g=>g.presets.length));
+      }
+      setErr('');
+    }catch(e){ setErr(presetError(e)); }
+  };
+  useEffect(()=>{ reload(); },[scope,me.email]);
+  useEffect(()=>{ if(!note) return; const t=setTimeout(()=>setNote(''),3500); return ()=>clearTimeout(t); },[note]);
+
+  const save=async()=>{
+    const nm=name.trim();
+    if(!nm){ setErr('Give the filter a name.'); return; }
+    setBusy(true); setErr('');
+    const p={id:newPresetId(),name:nm,scope,by:me.email,at:new Date().toISOString(),data:capture()};
+    try{
+      if(shareIt&&isAdmin) await PRESET_STORE.putShared(p);
+      else                 await PRESET_STORE.putMine(me.email,p);
+      setNaming(false); setName(''); setShareIt(false);
+      await reload();
+      setNote('Saved "'+nm+'"'+(shareIt&&isAdmin?' for everyone.':'.'));
+    }catch(e){ setErr(presetError(e)); }
+    setBusy(false);
+  };
+  const use=p=>{ apply(p.data); setOpen(false); setNote('Applied "'+p.name+'".'); };
+
+  const copyToMine=async p=>{
+    setBusy(true); setErr('');
+    try{
+      await PRESET_STORE.putMine(me.email,{...p,id:newPresetId(),by:me.email,
+        at:new Date().toISOString(),name:p.name+' (my copy)'});
+      await reload(); setNote('Copied to your filters — edit and re-save it as your own.');
+    }catch(e){ setErr(presetError(e)); }
+    setBusy(false);
+  };
+  const publish=async p=>{
+    if(!isAdmin) return;
+    if(!confirm('Publish "'+p.name+'" to everyone?\n\nAll users will see it in their Saved filters.')) return;
+    setBusy(true); setErr('');
+    try{
+      await PRESET_STORE.putShared({...p,id:newPresetId(),by:me.email,at:new Date().toISOString()});
+      await reload(); setNote('"'+p.name+'" published to everyone.');
+    }catch(e){ setErr(presetError(e)); }
+    setBusy(false);
+  };
+  const rename=async(p,where,ukey)=>{
+    const nm=prompt('Rename this filter',p.name);
+    if(nm===null) return;
+    const t=nm.trim(); if(!t){ setErr('A filter needs a name.'); return; }
+    setBusy(true); setErr('');
+    try{
+      const next={...p,name:t};
+      if(where==='shared')     await PRESET_STORE.putShared(next);
+      else if(where==='other') await PRESET_STORE.putFor(ukey,next);
+      else                     await PRESET_STORE.putMine(me.email,next);
+      await reload(); setNote('Renamed to "'+t+'".');
+    }catch(e){ setErr(presetError(e)); }
+    setBusy(false);
+  };
+  const remove=async(p,where,ukey,who)=>{
+    const warn = where==='shared' ? '\n\nThis removes it for everyone.'
+               : where==='other'  ? '\n\nThis deletes it from '+who+"'s own saved filters." : '';
+    if(!confirm('Delete "'+p.name+'"?'+warn)) return;
+    setBusy(true); setErr('');
+    try{
+      if(where==='shared')     await PRESET_STORE.delShared(p.id);
+      else if(where==='other') await PRESET_STORE.delFor(ukey,p.id);
+      else                     await PRESET_STORE.delMine(me.email,p.id);
+      await reload(); setNote('Deleted "'+p.name+'".');
+    }catch(e){ setErr(presetError(e)); }
+    setBusy(false);
+  };
+
+  const Row=({p,where,ukey,who})=>(
+    <div className="px-2 py-1.5 hover:bg-gray-50 rounded">
+      <div className="flex items-center gap-1">
+        <button className="flex-1 text-left text-sm truncate" title={'Apply: '+describePreset(p)} onClick={()=>use(p)}>
+          {p.name}
+        </button>
+        {where==='shared' && !isAdmin &&
+          <button className="btn btn-secondary btn-sm" title="Save an editable copy under your own filters"
+            disabled={busy} onClick={()=>copyToMine(p)}>Copy</button>}
+        {isAdmin && where!=='shared' &&
+          <button className="btn btn-secondary btn-sm" title="Publish a copy to everyone"
+            disabled={busy} onClick={()=>publish(p)}><i className="fas fa-share-nodes"></i></button>}
+        {(where!=='shared'||isAdmin) &&
+          <button className="btn btn-secondary btn-sm" title="Rename" disabled={busy}
+            onClick={()=>rename(p,where,ukey)}><i className="fas fa-pen"></i></button>}
+        {(where!=='shared'||isAdmin) &&
+          <button className="btn btn-secondary btn-sm" title="Delete" disabled={busy}
+            onClick={()=>remove(p,where,ukey,who)}><i className="fas fa-trash"></i></button>}
+      </div>
+      <div className="text-xs text-gray-400 truncate pl-1" title={describePreset(p)}>{describePreset(p)}</div>
+    </div>
+  );
+
+  const otherCount=others.reduce((a,g)=>a+g.presets.length,0);
+  const total=mine.length+shared.length;
+  return (
+    <div className="relative inline-block">
+      <div className="flex flex-wrap items-center gap-2">
+        <button className="btn btn-secondary btn-sm" onClick={()=>{setOpen(!open);setNaming(false);}}>
+          <i className="fas fa-bookmark mr-1"></i>Saved filters{total?' ('+total+')':''} <i className="fas fa-caret-down ml-1"></i>
+        </button>
+        <button className="btn btn-secondary btn-sm" onClick={()=>{setNaming(!naming);setOpen(false);setErr('');}}>
+          <i className="fas fa-plus mr-1"></i>Save current
+        </button>
+        {note && <span className="text-xs text-green-700">{note}</span>}
+      </div>
+
+      {naming && (
+        <div className="absolute z-40 mt-1 bg-white border rounded-lg shadow-lg p-3" style={{width:340}}>
+          <label className="lbl">Name this filter</label>
+          <input className="form-input" autoFocus value={name} onChange={e=>setName(e.target.value)}
+            placeholder="e.g. Fair Lawn — not yet reviewed"
+            onKeyDown={e=>{ if(e.key==='Enter') save(); if(e.key==='Escape') setNaming(false); }}/>
+          {isAdmin && (
+            <label className="flex items-start gap-2 text-sm mt-2">
+              <input type="checkbox" className="mt-0.5" checked={shareIt} onChange={e=>setShareIt(e.target.checked)}/>
+              <span>Publish to everyone<span className="block text-xs text-gray-500">
+                All users see it in their Saved filters. They can use it or copy it, but not change it.</span></span>
+            </label>
+          )}
+          {err && <p className="text-xs text-red-600 mt-2">{err}</p>}
+          <div className="flex gap-2 mt-3">
+            <button className="btn btn-primary btn-sm" disabled={busy} onClick={save}>
+              {busy?<span><span className="spinner"></span> Saving…</span>:'Save'}
+            </button>
+            <button className="btn btn-secondary btn-sm" onClick={()=>{setNaming(false);setErr('');}}>Cancel</button>
+          </div>
+          {hint && <p className="text-xs text-gray-500 mt-2">{hint}</p>}
+        </div>
+      )}
+
+      {open && (
+        <div className="absolute z-40 mt-1 bg-white border rounded-lg shadow-lg p-2 max-h-96 overflow-auto" style={{width:430}}>
+          {err && <p className="text-xs text-red-600 px-2 py-1">{err}</p>}
+          {!total && !otherCount && !err && <p className="text-sm text-gray-500 px-2 py-3">
+            Nothing saved yet. Set up the filters you want, then use <b>Save current</b>.</p>}
+
+          {shared.length>0 && (
+            <div className="mb-1">
+              <div className="text-xs uppercase tracking-wide text-gray-500 px-2 py-1">
+                {isAdmin?'Published to everyone':'From your admin'}
+              </div>
+              {shared.map(p=><Row key={p.id} p={p} where="shared"/>)}
+            </div>
+          )}
+          {mine.length>0 && (
+            <div>
+              <div className="text-xs uppercase tracking-wide text-gray-500 px-2 py-1 border-t mt-1 pt-2">My filters</div>
+              {mine.map(p=><Row key={p.id} p={p} where="mine"/>)}
+            </div>
+          )}
+
+          {isAdmin && otherCount>0 && (
+            <div className="border-t mt-1 pt-2">
+              <button className="w-full text-left text-xs uppercase tracking-wide text-gray-500 px-2 py-1"
+                onClick={()=>setShowOthers(!showOthers)}>
+                <i className={'fas fa-caret-'+(showOthers?'down':'right')+' mr-1'}></i>
+                Other users' filters ({otherCount})
+              </button>
+              {showOthers && others.map(g=>(
+                <div key={g.ukey} className="mb-1">
+                  <div className="text-xs text-gray-500 px-2 pt-1 font-medium">{g.email}</div>
+                  {g.presets.map(p=><Row key={p.id} p={p} where="other" ukey={g.ukey} who={g.email}/>)}
+                </div>
+              ))}
+              {showOthers && <p className="text-xs text-gray-400 px-2 pb-1">
+                Applying one loads it into your own view; it does not change theirs.</p>}
+            </div>
+          )}
+
+          <div className="border-t mt-2 pt-2 px-2">
+            <button className="btn btn-secondary btn-sm w-full" onClick={()=>setOpen(false)}>Close</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* Firebase backing. Personal presets are private to one account; an admin may
+   also read and write any account's, which is what powers the oversight list.
+   Shared presets live under /meta: everyone reads, only admins write. */
+const PRESET_STORE={
+  _mine:   email => fbDb.ref('prefs/'+emailKey(email)+'/presets'),
+  _shared: ()    => fbDb.ref('meta/presets'),
+  async loadMine(email){ return presetsFromValue((await PRESET_STORE._mine(email).once('value')).val()); },
+  async putMine(email,p){ await PRESET_STORE._mine(email).child(p.id).set(packPreset(p)); },
+  async delMine(email,id){ await PRESET_STORE._mine(email).child(id).remove(); },
+  async loadShared(){ return presetsFromValue((await PRESET_STORE._shared().once('value')).val()); },
+  async putShared(p){ await PRESET_STORE._shared().child(p.id).set(packPreset(p)); },
+  async delShared(id){ await PRESET_STORE._shared().child(id).remove(); },
+  // Admin only — the rules refuse this read to everyone else.
+  async loadAll(){
+    const v=(await fbDb.ref('prefs').once('value')).val()||{};
+    return Object.keys(v).map(ukey=>{
+      const presets=presetsFromValue(v[ukey]&&v[ukey].presets);
+      const named=presets.find(p=>p.by);
+      return {ukey, email:(named&&named.by)||emailFromKey(ukey), presets};
+    }).filter(g=>g.presets.length)
+      .sort((a,b)=>a.email.localeCompare(b.email));
+  },
+  async putFor(ukey,p){ await fbDb.ref('prefs/'+ukey+'/presets/'+p.id).set(packPreset(p)); },
+  async delFor(ukey,id){ await fbDb.ref('prefs/'+ukey+'/presets/'+id).remove(); }
+};
+
 /* ============================= RECORDS VIEW ============================= */
 function RecordsView({me,records,saveRecords}){
   const [rawSearch,setRawSearch]=useState('');
@@ -1404,6 +1758,18 @@ function RecordsView({me,records,saveRecords}){
   const [editing,setEditing]=useState(null);
   const [showCols,setShowCols]=useState(false);
   const [visible,setVisible]=useState(DEFAULT_VISIBLE);
+
+  // A saved filter here captures the whole view: what is filtered out, what is
+  // searched for, how rows are ordered and which columns are on screen.
+  const capturePreset=()=>({colFilters,search:rawSearch,sort,visible});
+  const applyPreset=d=>{
+    d=d||{};
+    setColFilters(d.colFilters&&typeof d.colFilters==='object'?d.colFilters:{});
+    const q=s(d.search); setRawSearch(q); setSearch(q);   // set both: the box and the debounced value
+    if(d.sort&&d.sort.key) setSort({key:d.sort.key,dir:d.sort.dir==='desc'?'desc':'asc'});
+    if(Array.isArray(d.visible)&&d.visible.length) setVisible(d.visible);
+    setPage(0);                                           // the current page may not exist in the new set
+  };
 
   // --- quick edit ---
   const [quickEdit,setQuickEdit]=useState(false);     // off by default: browsing is the common case
@@ -1487,7 +1853,10 @@ function RecordsView({me,records,saveRecords}){
     if(me.role==='admin') return records;
     const cities=me.assignedCities||[];
     if(cities.length===0) return records;
-    return records.filter(r=>cities.includes(s(r.City)));
+    // Compare on the normalised name: assignments are stored upper-case, but a
+    // record keeps whatever spelling was imported until an admin normalises it.
+    const set=new Set(cities.map(normCity));
+    return records.filter(r=>set.has(normCity(r.City)));
   },[records,me]);
 
   const cities = useMemo(()=>[...new Set(scoped.map(r=>s(r.City)).filter(Boolean))].sort(),[scoped]);
@@ -1564,6 +1933,10 @@ function RecordsView({me,records,saveRecords}){
   return (
     <div>
       <div className="bg-white rounded-lg shadow-sm p-4 mb-4">
+        <div className="flex flex-wrap items-center gap-2 mb-3 pb-3 border-b">
+          <PresetBar scope="records" me={me} capture={capturePreset} apply={applyPreset}
+            hint="Saves the column filters, the search box, the sort order and which columns are visible."/>
+        </div>
         <div className="flex flex-wrap gap-3 items-end">
           <div className="flex-1 min-w-64">
             <label className="lbl">Search (name, address, city, tags, comments)</label>
@@ -2017,6 +2390,488 @@ function DateList({label,dates,setDates}){
 }
 
 /* ============================= ADMIN ============================= */
+/* ============================== ANALYTICS ==============================
+   Two-way column filters (IN / NOT IN) over the signed-in user's cities,
+   plus charts built on whatever the filters leave. Charts are hand-drawn
+   SVG — no extra CDN dependency to fail offline. Palette is the validated
+   categorical set; hues are assigned in fixed order and never cycled. */
+
+const CHART_HUES = ['#257de0','#f47230','#00b894','#f2a600','#ee7fac','#008a17','#6a4ce2','#ec4647'];
+const HUE_OTHER  = '#9c9c9c';
+const DARK_LABEL_ON = new Set(['#f2a600']);  // label ink flips to near-black on yellow
+const INK_1='#191919', INK_2='#666666', GRIDLINE='#e7e7e7', BASELINE='#c2c2c2';
+const SEQ_HUE='#257de0';
+const BLANK_LABEL='(blank)';
+const MULTI_VALUE_FIELDS=['tags','BSK'];
+
+const fieldKind = f =>
+    MULTI_VALUE_FIELDS.includes(f) ? 'multi'
+  : YN_FIELDS.includes(f)          ? 'yn'
+  : NUM_FIELDS.includes(f)         ? 'num'
+  : MULTIDATE_FIELDS.includes(f)   ? 'dates'
+  : 'text';
+
+// Every value a record carries for a field. A multi-value field yields one entry
+// per token, so a record tagged "duplicate, stale" counts under both. This never
+// returns an empty list: an empty cell IS a value, (blank). That is what makes
+// NOT IN behave the way people expect — excluding "duplicate" keeps untagged rows.
+function valuesOf(r,f){
+  const raw=s(r[f]).trim();
+  switch(fieldKind(f)){
+    case 'multi': { const t=raw.split(',').map(x=>x.trim()).filter(Boolean); return t.length?t:[BLANK_LABEL]; }
+    case 'yn':    return [raw===''?BLANK_LABEL:(isYes(r[f])?'Yes':'No')];
+    case 'num':   { if(raw==='') return [BLANK_LABEL]; const n=Number(raw); return [isNaN(n)?raw:String(n)]; }
+    case 'dates': return [raw===''?BLANK_LABEL:'Has date(s)'];
+    default:      return [raw===''?BLANK_LABEL:raw];
+  }
+}
+
+// IN keeps a record when ANY of its values is selected; NOT IN only when NONE is.
+function passesRule(r,rule){
+  if(!rule.field||!rule.values||!rule.values.length) return true;
+  const want=new Set(rule.values);
+  const hit=valuesOf(r,rule.field).some(v=>want.has(v));
+  return rule.mode==='notin' ? !hit : hit;
+}
+const applyRules=(rows,rules)=>rows.filter(r=>rules.every(rule=>passesRule(r,rule)));
+
+function valueIndex(rows,field){
+  if(!field) return [];
+  const m=new Map();
+  for(const r of rows) for(const v of valuesOf(r,field)) m.set(v,(m.get(v)||0)+1);
+  return [...m.entries()].map(([value,count])=>({value,count}))
+    .sort((a,b)=>b.count-a.count||String(a.value).localeCompare(String(b.value),undefined,{numeric:true}));
+}
+
+// Past the hue ceiling the tail folds into one gray "Other" — never a 9th hue.
+function foldSlices(index,cap){
+  if(index.length<=cap) return index.map((d,i)=>({...d,hue:CHART_HUES[i]}));
+  const head=index.slice(0,cap-1), tail=index.slice(cap-1);
+  return head.concat([{value:'Other ('+tail.length+')',count:tail.reduce((a,b)=>a+b.count,0)}])
+             .map((d,i)=>({...d,hue:i===cap-1?HUE_OTHER:CHART_HUES[i]}));
+}
+
+const pct=(n,d)=>d>0?(n/d*100):0;
+const fmtPct=(n,d)=>d>0?(Math.round(n/d*1000)/10)+'%':'—';
+const nfmt=n=>Number(n).toLocaleString();
+
+/* --- geometry --- */
+const polar=(cx,cy,r,deg)=>{const a=(deg-90)*Math.PI/180;return [cx+r*Math.cos(a),cy+r*Math.sin(a)];};
+const r2=n=>Math.round(n*100)/100;
+function ringPath(cx,cy,rOut,rIn,a0,a1){
+  if(a1-a0>359.999) a1=a0+359.999;           // a closed ring cannot be a single arc
+  const large=(a1-a0)>180?1:0;
+  const [x0,y0]=polar(cx,cy,rOut,a0), [x1,y1]=polar(cx,cy,rOut,a1);
+  const [x2,y2]=polar(cx,cy,rIn,a1),  [x3,y3]=polar(cx,cy,rIn,a0);
+  return 'M'+r2(x0)+' '+r2(y0)+' A'+rOut+' '+rOut+' 0 '+large+' 1 '+r2(x1)+' '+r2(y1)
+       +' L'+r2(x2)+' '+r2(y2)+' A'+rIn+' '+rIn+' 0 '+large+' 0 '+r2(x3)+' '+r2(y3)+' Z';
+}
+// Bar with only its data-end rounded, so the baseline stays square.
+function barPath(x,y,w,h,r){
+  if(w<=0.6) return '';
+  r=Math.min(r,w,h/2);
+  return 'M'+r2(x)+' '+y+' H'+r2(x+w-r)+' Q'+r2(x+w)+' '+y+' '+r2(x+w)+' '+(y+r)
+       +' V'+(y+h-r)+' Q'+r2(x+w)+' '+(y+h)+' '+r2(x+w-r)+' '+(y+h)+' H'+r2(x)+' Z';
+}
+
+/* --- shared hover layer --- */
+function Tip({tip}){
+  if(!tip) return null;
+  return (
+    <div style={{position:'fixed',left:tip.x+14,top:tip.y+14,zIndex:90,pointerEvents:'none',
+      background:'#191919',color:'#fff',padding:'6px 9px',borderRadius:6,fontSize:12,
+      whiteSpace:'nowrap',boxShadow:'0 4px 14px rgba(0,0,0,.25)'}}>
+      <div className="font-semibold">{tip.label}</div>
+      <div style={{color:'#cfcfcf'}}>{tip.detail}</div>
+    </div>
+  );
+}
+const tipProps=(onTip,label,detail)=>({
+  onMouseMove:e=>onTip({x:e.clientX,y:e.clientY,label,detail}),
+  onMouseLeave:()=>onTip(null)
+});
+
+/* --- forms --- */
+function RankedBars({data,total,onTip}){
+  const H=30, PAD=4, LW=168, VW=116;   // VW reserves room for "17,489  (100%)" 
+  const max=Math.max(1,...data.map(d=>d.count));
+  const h=data.length*H+PAD*2;
+  return (
+    <svg viewBox={'0 0 760 '+h} width="100%" height={h} role="img">
+      {data.map((d,i)=>{
+        const y=PAD+i*H, bw=(760-LW-VW)*(d.count/max);
+        return (
+          <g key={d.value} {...tipProps(onTip,String(d.value),nfmt(d.count)+' · '+fmtPct(d.count,total)+' of view')}>
+            <rect x="0" y={y} width="760" height={H} fill="transparent"/>
+            <text x={LW-10} y={y+H/2+4} textAnchor="end" fontSize="12" fill={INK_1}>
+              {String(d.value).length>26?String(d.value).slice(0,25)+'…':String(d.value)}
+            </text>
+            <path d={barPath(LW,y+5,bw,H-12,4)} fill={SEQ_HUE}/>
+            <text x={LW+bw+8} y={y+H/2+4} fontSize="12" fill={INK_2}>
+              {nfmt(d.count)+'  ('+fmtPct(d.count,total)+')'}
+            </text>
+          </g>
+        );
+      })}
+      <line x1={LW} y1={PAD} x2={LW} y2={h-PAD} stroke={BASELINE} strokeWidth="1"/>
+    </svg>
+  );
+}
+
+function Donut({data,total,onTip}){
+  const CX=130, CY=130, RO=118, RI=74;
+  let acc=0;
+  const arcs=data.map(d=>{const a0=acc/total*360; acc+=d.count; return {...d,a0,a1:acc/total*360};});
+  return (
+    <div className="flex flex-wrap items-center gap-6">
+      <svg viewBox="0 0 260 260" width="260" height="260" role="img">
+        {arcs.map(d=>(
+          <path key={d.value} d={ringPath(CX,CY,RO,RI,d.a0,d.a1)} fill={d.hue}
+            stroke="#ffffff" strokeWidth="2"
+            {...tipProps(onTip,String(d.value),nfmt(d.count)+' · '+fmtPct(d.count,total))}/>
+        ))}
+        <text x={CX} y={CY-4} textAnchor="middle" fontSize="26" fontWeight="600" fill={INK_1}>{nfmt(total)}</text>
+        <text x={CX} y={CY+16} textAnchor="middle" fontSize="12" fill={INK_2}>records</text>
+      </svg>
+      <ul className="text-sm space-y-1.5 flex-1 min-w-[220px]">
+        {data.map(d=>(
+          <li key={d.value} className="flex items-center gap-2">
+            <span style={{width:11,height:11,borderRadius:3,background:d.hue,flex:'none'}}></span>
+            <span style={{color:INK_1}} className="truncate">{String(d.value)}</span>
+            <span className="ml-auto tabular-nums" style={{color:INK_2}}>{nfmt(d.count)} · {fmtPct(d.count,total)}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function SegmentedBar({data,total,onTip}){
+  const W=132, H=430, GAP=2;
+  let acc=0;
+  const segs=data.map(d=>{const y=acc/total*H; acc+=d.count; return {...d,y,h:Math.max(0,(acc/total*H)-y-GAP)};});
+  return (
+    <div className="flex flex-wrap items-start gap-6">
+      <svg viewBox={'0 0 '+W+' '+H} width={W} height={H} role="img">
+        {segs.map(d=>(
+          <g key={d.value} {...tipProps(onTip,String(d.value),nfmt(d.count)+' · '+fmtPct(d.count,total))}>
+            <rect x="0" y={r2(d.y)} width={W} height={r2(d.h)} fill={d.hue} rx="2"/>
+            {d.h>=17 && (
+              <text x={W/2} y={r2(d.y+d.h/2+4)} textAnchor="middle" fontSize="12" fontWeight="600"
+                fill={DARK_LABEL_ON.has(d.hue)?'#0b0b0b':'#ffffff'}>{fmtPct(d.count,total)}</text>
+            )}
+          </g>
+        ))}
+      </svg>
+      <ul className="text-sm space-y-1.5 flex-1 min-w-[220px]">
+        {data.map(d=>(
+          <li key={d.value} className="flex items-center gap-2">
+            <span style={{width:11,height:11,borderRadius:3,background:d.hue,flex:'none'}}></span>
+            <span style={{color:INK_1}} className="truncate">{String(d.value)}</span>
+            <span className="ml-auto tabular-nums" style={{color:INK_2}}>{nfmt(d.count)} · {fmtPct(d.count,total)}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function MeterList({rows,total,onTip}){
+  return (
+    <div className="space-y-2.5">
+      {rows.map(row=>{
+        const p=pct(row.count,total);
+        return (
+          <div key={row.label} {...tipProps(onTip,row.label,nfmt(row.count)+' of '+nfmt(total)+' · '+fmtPct(row.count,total))}>
+            <div className="flex items-baseline justify-between text-sm mb-1">
+              <span style={{color:INK_1}}>{row.label}</span>
+              <span className="tabular-nums" style={{color:INK_2}}>{nfmt(row.count)} · {fmtPct(row.count,total)}</span>
+            </div>
+            <div style={{height:8,borderRadius:4,background:GRIDLINE,overflow:'hidden'}}>
+              <div style={{width:Math.max(0,Math.min(100,p))+'%',height:'100%',borderRadius:4,background:SEQ_HUE}}></div>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function StatTile({label,value,sub,hero}){
+  return (
+    <div className="sec" style={{padding:'14px 16px'}}>
+      <div className="text-xs uppercase tracking-wide" style={{color:INK_2}}>{label}</div>
+      <div style={{color:INK_1,fontSize:hero?34:26,fontWeight:600,lineHeight:1.2}} className="tabular-nums">{value}</div>
+      {sub && <div className="text-xs" style={{color:INK_2}}>{sub}</div>}
+    </div>
+  );
+}
+
+/* --- one filter row --- */
+function RuleRow({rule,fields,rows,onChange,onRemove}){
+  const [q,setQ]=useState('');
+  const index=useMemo(()=>valueIndex(rows,rule.field),[rows,rule.field]);
+  const shown=useMemo(()=>{
+    const needle=q.trim().toLowerCase();
+    return needle?index.filter(d=>String(d.value).toLowerCase().includes(needle)):index;
+  },[index,q]);
+  const toggle=v=>{
+    const has=rule.values.includes(v);
+    onChange({...rule,values:has?rule.values.filter(x=>x!==v):rule.values.concat([v])});
+  };
+  return (
+    <div className="border rounded-lg p-3 bg-white">
+      <div className="flex flex-wrap items-center gap-2 mb-2">
+        <select className="form-input" style={{width:200}} value={rule.field}
+          onChange={e=>onChange({field:e.target.value,mode:rule.mode,values:[]})}>
+          {fields.map(f=><option key={f} value={f}>{f}</option>)}
+        </select>
+        <div className="flex rounded-md overflow-hidden border" role="group" aria-label="Match mode">
+          <button type="button" onClick={()=>onChange({...rule,mode:'in'})}
+            className={'px-3 py-1.5 text-sm '+(rule.mode==='in'?'bg-blue-600 text-white':'bg-white text-gray-700')}>is any of</button>
+          <button type="button" onClick={()=>onChange({...rule,mode:'notin'})}
+            className={'px-3 py-1.5 text-sm border-l '+(rule.mode==='notin'?'bg-blue-600 text-white':'bg-white text-gray-700')}>is none of</button>
+        </div>
+        <span className="text-xs" style={{color:INK_2}}>
+          {rule.values.length?rule.values.length+' selected':'nothing selected — rule is off'}
+        </span>
+        <button className="btn btn-secondary btn-sm ml-auto" onClick={onRemove}><i className="fas fa-times"></i></button>
+      </div>
+
+      {index.length>12 && (
+        <input className="form-input mb-2" placeholder={'Search '+index.length+' values…'}
+          value={q} onChange={e=>setQ(e.target.value)}/>
+      )}
+      <div className="flex flex-wrap gap-1.5 max-h-44 overflow-auto">
+        {shown.map(d=>{
+          const on=rule.values.includes(d.value);
+          return (
+            <button key={String(d.value)} type="button" onClick={()=>toggle(d.value)}
+              className={'px-2 py-1 rounded border text-xs '+(on?'bg-blue-600 text-white border-blue-600':'bg-white border-gray-300 text-gray-700')}>
+              {String(d.value)} <span className={on?'opacity-80':'text-gray-400'}>{d.count}</span>
+            </button>
+          );
+        })}
+        {!shown.length && <span className="text-xs text-gray-500">No values match.</span>}
+      </div>
+      <div className="mt-2 flex gap-2">
+        <button className="btn btn-secondary btn-sm" onClick={()=>onChange({...rule,values:shown.map(d=>d.value)})}>Select shown</button>
+        <button className="btn btn-secondary btn-sm" onClick={()=>onChange({...rule,values:[]})}>Clear</button>
+        {fieldKind(rule.field)==='multi' &&
+          <span className="text-xs self-center" style={{color:INK_2}}>
+            Multi-value column — a record counts under each of its values, so these add up past the record count.
+          </span>}
+      </div>
+    </div>
+  );
+}
+
+/* --- the tab --- */
+const COMPLETENESS=[
+  {label:'Reviewed',        test:r=>isYes(r[REVIEWED])},
+  {label:'Verified',        test:r=>isYes(r['verified'])},
+  {label:'Has a BSK level', test:r=>s(r['BSK']).trim()!==''},
+  {label:'Has tags',        test:r=>s(r['tags']).trim()!==''},
+  {label:'Has coordinates', test:r=>{const a=Number(r.lat),b=Number(r.lng);
+      return !isNaN(a)&&!isNaN(b)&&a!==0&&b!==0&&a!==-1&&b!==-1&&s(r.lat)!==''&&s(r.lng)!=='';}},
+  {label:'Has comments',    test:r=>s(r['Comments']).trim()!==''},
+  {label:'Placed in a folder',test:r=>s(r['folder_custom']).trim()!==''}
+];
+
+const PREFERRED_FIELDS=['City','tags','Reviewed','Do Not Visit','Star family','BSK','Yuva','Yuvati','Utsav',
+  'Visit Again','Attends Kendra','Used to Attend','verified','match_status','assigned_user','folder_custom',
+  'Street','Zip','family','language','Dates Visited','Not At Home Dates','State'];
+const NOT_WORTH_FILTERING=['id','visits_json','lat','lng','Sr. No.','group_sr_no','Comments',
+  'last_modified_date','conflict_note','geo_accuracy'];
+
+function AnalyticsView({me,records}){
+  const [rules,setRules]=useState([]);
+  const [groupBy,setGroupBy]=useState('City');
+  const [form,setForm]=useState('bars');
+  const [showTable,setShowTable]=useState(false);
+  const [tip,setTip]=useState(null);
+  const [busy,setBusy]=useState(false);
+
+  // Same scoping the rest of the app uses: admins see everything, everyone else
+  // sees only their assigned cities. Compared on the normalised city name so a
+  // record still spelled "Fair Lawn" matches an assignment of "FAIR LAWN".
+  const scoped=useMemo(()=>{
+    if(me.role==='admin') return records;
+    const mine=me.assignedCities||[];
+    if(!mine.length) return records;
+    const set=new Set(mine.map(normCity));
+    return records.filter(r=>set.has(normCity(r.City)));
+  },[records,me]);
+
+  const fields=useMemo(()=>{
+    const present=new Set();
+    scoped.slice(0,400).forEach(r=>Object.keys(r||{}).forEach(k=>present.add(k)));
+    BASE_COLUMNS.forEach(k=>present.add(k));
+    NOT_WORTH_FILTERING.forEach(k=>present.delete(k));
+    const head=PREFERRED_FIELDS.filter(f=>present.has(f));
+    const tail=[...present].filter(f=>!head.includes(f)).sort();
+    return head.concat(tail);
+  },[scoped]);
+
+  const filtered=useMemo(()=>applyRules(scoped,rules),[scoped,rules]);
+  const index=useMemo(()=>valueIndex(filtered,groupBy),[filtered,groupBy]);
+  const slices=useMemo(()=>foldSlices(index,8),[index]);
+  const barData=useMemo(()=>index.slice(0,16),[index]);
+  const chartTotal=useMemo(()=>slices.reduce((a,b)=>a+b.count,0),[slices]);
+  const meters=useMemo(()=>COMPLETENESS.map(c=>({label:c.label,count:filtered.filter(c.test).length})),[filtered]);
+
+  const reviewed=useMemo(()=>filtered.filter(r=>isYes(r[REVIEWED])).length,[filtered]);
+  const dnv=useMemo(()=>filtered.filter(r=>isYes(r['Do Not Visit'])).length,[filtered]);
+
+  // A saved filter here covers the rules plus what the chart is broken down by.
+  const capturePreset=()=>({rules,groupBy,form});
+  const applyPreset=d=>{
+    d=d||{};
+    const list=Array.isArray(d.rules)?d.rules:[];
+    setRules(list.map(r=>({
+      field:s(r&&r.field),
+      mode:(r&&r.mode)==='notin'?'notin':'in',
+      values:Array.isArray(r&&r.values)?r.values.map(v=>s(v)):[]
+    })).filter(r=>r.field));
+    if(s(d.groupBy)) setGroupBy(s(d.groupBy));
+    if(['bars','donut','stack'].indexOf(d.form)>=0) setForm(d.form);
+  };
+
+  const addRule=()=>setRules(rules.concat([{field:fields.includes('tags')?'tags':fields[0],mode:'in',values:[]}]));
+  const patch=(i,v)=>setRules(rules.map((r,j)=>j===i?v:r));
+  const drop=i=>setRules(rules.filter((_,j)=>j!==i));
+
+  const quick=(field,mode,values)=>setRules(rules.concat([{field,mode,values}]));
+
+  const download=async()=>{
+    setBusy(true);
+    try{
+      const blob=await recordsToBlob(filtered);
+      downloadBlob(blob,'analytics-view-'+stamp()+'.xlsx');
+    }catch(e){ alert('Could not build the file: '+((e&&e.message)||e)); }
+    setBusy(false);
+  };
+
+  return (
+    <div className="space-y-4">
+      <Tip tip={tip}/>
+
+      <div className="sec">
+        <div className="flex flex-wrap items-center gap-2 mb-3">
+          <h2 className="font-semibold">Filters</h2>
+          <span className="text-xs" style={{color:INK_2}}>
+            Every rule must hold (AND). Leave a rule with nothing selected and it is ignored.
+          </span>
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            <PresetBar scope="analytics" me={me} capture={capturePreset} apply={applyPreset}
+              hint="Saves the rules and the chart's break-down field."/>
+            <button className="btn btn-secondary btn-sm" onClick={addRule}><i className="fas fa-plus mr-1"></i>Add rule</button>
+            {rules.length>0 && <button className="btn btn-secondary btn-sm" onClick={()=>setRules([])}>Reset</button>}
+          </div>
+        </div>
+
+        {!rules.length && (
+          <div className="text-sm space-y-2">
+            <p style={{color:INK_2}}>No rules yet — showing all {nfmt(scoped.length)} record(s) in your cities. Quick starts:</p>
+            <div className="flex flex-wrap gap-2">
+              <button className="btn btn-secondary btn-sm" onClick={()=>quick('tags','in',['duplicate'])}>Tagged duplicate</button>
+              <button className="btn btn-secondary btn-sm" onClick={()=>quick('tags','notin',['duplicate'])}>Not duplicates</button>
+              <button className="btn btn-secondary btn-sm" onClick={()=>quick('Reviewed','notin',['Yes'])}>Not yet reviewed</button>
+              <button className="btn btn-secondary btn-sm" onClick={()=>quick('Do Not Visit','notin',['Yes'])}>Visitable</button>
+              <button className="btn btn-secondary btn-sm" onClick={()=>quick('BSK','notin',[BLANK_LABEL])}>Has a BSK level</button>
+            </div>
+            <p className="text-xs" style={{color:INK_2}}>
+              "Not duplicates" uses <b>is none of</b>, so records with no tags at all are kept.
+            </p>
+          </div>
+        )}
+
+        <div className="space-y-2">
+          {rules.map((r,i)=>(
+            <RuleRow key={i} rule={r} fields={fields} rows={scoped}
+              onChange={v=>patch(i,v)} onRemove={()=>drop(i)}/>
+          ))}
+        </div>
+      </div>
+
+      <div className="grid gap-3" style={{gridTemplateColumns:'repeat(auto-fit,minmax(170px,1fr))'}}>
+        <StatTile hero label="Records in view" value={nfmt(filtered.length)}
+          sub={fmtPct(filtered.length,scoped.length)+' of '+nfmt(scoped.length)+' in your cities'}/>
+        <StatTile label="Reviewed" value={nfmt(reviewed)} sub={fmtPct(reviewed,filtered.length)+' of view'}/>
+        <StatTile label="Not reviewed" value={nfmt(filtered.length-reviewed)}
+          sub={fmtPct(filtered.length-reviewed,filtered.length)+' of view'}/>
+        <StatTile label="Do not visit" value={nfmt(dnv)} sub={fmtPct(dnv,filtered.length)+' of view'}/>
+      </div>
+
+      <div className="sec">
+        <div className="flex flex-wrap items-center gap-2 mb-4">
+          <h2 className="font-semibold">Break down by</h2>
+          <select className="form-input" style={{width:200}} value={groupBy} onChange={e=>setGroupBy(e.target.value)}>
+            {fields.map(f=><option key={f} value={f}>{f}</option>)}
+          </select>
+          <div className="flex rounded-md overflow-hidden border ml-2">
+            {[['bars','Ranked bars'],['donut','Donut'],['stack','Segmented bar']].map(([k,lbl],i)=>(
+              <button key={k} type="button" onClick={()=>setForm(k)}
+                className={'px-3 py-1.5 text-sm '+(i?'border-l ':'')+(form===k?'bg-blue-600 text-white':'bg-white text-gray-700')}>{lbl}</button>
+            ))}
+          </div>
+          <button className="btn btn-secondary btn-sm ml-auto" onClick={()=>setShowTable(!showTable)}>
+            {showTable?'Hide table':'Show table'}
+          </button>
+        </div>
+
+        {!filtered.length ? (
+          <p className="text-sm text-gray-500 py-8 text-center">No records match these filters.</p>
+        ) : (
+          <>
+            {form==='bars'  && <RankedBars data={barData} total={filtered.length} onTip={setTip}/>}
+            {form==='donut' && <Donut data={slices} total={chartTotal} onTip={setTip}/>}
+            {form==='stack' && <SegmentedBar data={slices} total={chartTotal} onTip={setTip}/>}
+            {form==='bars' && index.length>16 &&
+              <p className="text-xs mt-2" style={{color:INK_2}}>Showing the top 16 of {index.length} values — use the table for the rest.</p>}
+            {fieldKind(groupBy)==='multi' &&
+              <p className="text-xs mt-3" style={{color:INK_2}}>
+                {groupBy} holds several values per record, so the parts total {nfmt(chartTotal)} against {nfmt(filtered.length)} record(s).
+              </p>}
+          </>
+        )}
+
+        {showTable && (
+          <div className="mt-4 overflow-auto max-h-80">
+            <table className="tbl text-sm w-full">
+              <thead><tr><th>{groupBy}</th><th className="text-right">Records</th><th className="text-right">Share</th></tr></thead>
+              <tbody>
+                {index.map(d=>(
+                  <tr key={String(d.value)}>
+                    <td>{String(d.value)}</td>
+                    <td className="text-right tabular-nums">{nfmt(d.count)}</td>
+                    <td className="text-right tabular-nums">{fmtPct(d.count,filtered.length)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      <div className="sec">
+        <div className="flex flex-wrap items-center gap-2 mb-4">
+          <h2 className="font-semibold">How complete is this set?</h2>
+          <span className="text-xs" style={{color:INK_2}}>Share of the {nfmt(filtered.length)} record(s) in view</span>
+          <button className="btn btn-secondary btn-sm ml-auto" disabled={busy||!filtered.length} onClick={download}>
+            {busy? <span><span className="spinner"></span> Building…</span>
+                 : <span><i className="fas fa-download mr-1"></i>Download this view</span>}
+          </button>
+        </div>
+        {filtered.length
+          ? <MeterList rows={meters} total={filtered.length} onTip={setTip}/>
+          : <p className="text-sm text-gray-500">Nothing to measure.</p>}
+      </div>
+    </div>
+  );
+}
+
+
 function AdminPanel({me,users,refreshUsers,records,saveRecords}){
   const [name,setName]=useState(''); const [email,setEmail]=useState('');
   const [pass,setPass]=useState(''); const [sel,setSel]=useState([]);
@@ -2364,7 +3219,7 @@ function Distribute({users,records,saveRecords}){
 }
 
 /* ============================= GROUPS / FOLDERS ============================= */
-function GroupsView({records,saveRecords}){
+function GroupsView({me,records,saveRecords}){
   const [rules,setRules]=useState([]);
   const [anyMode,setAnyMode]=useState(false);
   const [limit,setLimit]=useState('');
@@ -2380,6 +3235,23 @@ function GroupsView({records,saveRecords}){
   const [clearOthers,setClearOthers]=useState(false);
   const [busy,setBusy]=useState('');
   const [msg,setMsg]=useState('');
+
+  // A saved filter here covers the rule set and how rules combine — not the
+  // grouping, naming or print settings further down, which are per-run choices.
+  const capturePreset=()=>({rules:rules.map(({key,...rest})=>rest),anyMode,limit});
+  const applyPreset=d=>{
+    d=d||{};
+    const list=Array.isArray(d.rules)?d.rules:[];
+    setRules(list.map((r,i)=>({
+      key:Date.now()+i+Math.random(),        // regenerated: saved keys would collide with live ones
+      field:s(r.field)||'City', op:s(r.op)||'contains',
+      value:s(r.value), value2:s(r.value2),
+      mode:r.mode==='exclude'?'exclude':'include'
+    })));
+    setAnyMode(!!d.anyMode);
+    setLimit(s(d.limit).replace(/[^0-9]/g,''));
+    setFolders(null);                        // any preview on screen no longer matches these rules
+  };
 
   const columns=useMemo(()=>{
     const extra=new Set();
@@ -2566,7 +3438,11 @@ function GroupsView({records,saveRecords}){
             <h2 className="font-bold">1. Choose which records to group</h2>
             <p className="text-sm text-gray-600">Include rules narrow the set; exclude rules remove from it.</p>
           </div>
-          <button className="btn btn-secondary btn-sm" onClick={addRule}><i className="fas fa-plus mr-1"></i>Add rule</button>
+          <div className="flex flex-wrap items-center gap-2">
+            <PresetBar scope="groups" me={me} capture={capturePreset} apply={applyPreset}
+              hint="Saves the rules and the any/all choice — not the folder size, naming or print settings."/>
+            <button className="btn btn-secondary btn-sm" onClick={addRule}><i className="fas fa-plus mr-1"></i>Add rule</button>
+          </div>
         </div>
 
         {rules.length===0 && <p className="text-sm text-gray-400 mb-3">No rules — all {records.length} records will be grouped.</p>}
