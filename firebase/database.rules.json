@@ -26,11 +26,16 @@
     // ---- allowlist -------------------------------------------------------
     // Readable by anyone on it, writable only by an admin.
     "users": {
-      ".read": "auth != null && auth.token.email != null && root.child('users').child(auth.token.email.toLowerCase().replace('.', ',')).exists()",
+      ".read": "auth != null && auth.token.email != null && ( !root.child('users').exists() || root.child('users').child(auth.token.email.toLowerCase().replace('.', ',')).exists() )",
       ".write": false,
 
       "$ukey": {
-        ".write": "auth != null && auth.token.email != null && root.child('users').child(auth.token.email.toLowerCase().replace('.', ',')).child('role').val() === 'admin'",
+        // Second clause is the FIRST-RUN BOOTSTRAP. While /users is completely
+        // empty, one signed-in person may create their own entry as admin. The
+        // moment that entry exists the clause can never fire again. Claim it
+        // immediately after deploying, before sharing the URL — and if you want
+        // belt and braces, delete the clause afterwards.
+        ".write": "auth != null && auth.token.email != null && ( root.child('users').child(auth.token.email.toLowerCase().replace('.', ',')).child('role').val() === 'admin' || ( !root.child('users').exists() && $ukey === auth.token.email.toLowerCase().replace('.', ',') && newData.child('role').val() === 'admin' ) )",
         ".validate": "newData.hasChildren(['email', 'role']) && newData.child('email').isString() && newData.child('role').isString() && newData.child('role').val().matches(/^(admin|user)$/)",
 
         // A map, not a list: { "CITY": true }. Absent means every city.
@@ -71,6 +76,27 @@
     // ---- shared small values --------------------------------------------
     // e.g. the dataset epoch, bumped on a truncate-and-reload so every browser
     // knows to throw its cache away.
+    // Each person's own saved filters. Readable and writable only by that
+    // person, and only while they are still on the allowlist — revoking an
+    // account closes this off with everything else. Shared presets are not
+    // here: an admin publishes those under /meta, which everyone can read.
+    "prefs": {
+      // An admin may list everyone's saved filters, to review them, rename or
+      // delete one, or publish a copy for all users. This read is what the
+      // "Other users' filters" list in the app uses; it is refused to everyone
+      // else, and a user still reaches only their own node.
+      ".read": "auth != null && auth.token.email != null && root.child('users').child(auth.token.email.toLowerCase().replace('.', ',')).child('role').val() === 'admin'",
+      "$ukey": {
+        ".read":  "auth != null && auth.token.email != null && ($ukey === auth.token.email.toLowerCase().replace('.', ',') && root.child('users').child($ukey).exists() || root.child('users').child(auth.token.email.toLowerCase().replace('.', ',')).child('role').val() === 'admin')",
+        ".write": "auth != null && auth.token.email != null && ($ukey === auth.token.email.toLowerCase().replace('.', ',') && root.child('users').child($ukey).exists() || root.child('users').child(auth.token.email.toLowerCase().replace('.', ',')).child('role').val() === 'admin')",
+        "presets": {
+          "$pid": {
+            ".validate": "newData.hasChildren(['name','scope']) && newData.child('name').isString() && newData.child('name').val().length <= 120 && newData.child('data').isString() && newData.child('data').val().length <= 20000"
+          }
+        }
+      }
+    },
+
     "meta": {
       ".read": "auth != null && auth.token.email != null && root.child('users').child(auth.token.email.toLowerCase().replace('.', ',')).exists()",
       ".write": "auth != null && auth.token.email != null && root.child('users').child(auth.token.email.toLowerCase().replace('.', ',')).child('role').val() === 'admin'"
