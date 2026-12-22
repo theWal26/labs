@@ -113,6 +113,39 @@ const MULTIDATE_FIELDS = ['Not At Home Dates', 'Dates Visited'];
 // declared after NUM_FIELDS because const bindings cannot be read before
 // their declaration is evaluated
 const INLINE_FIELDS = INLINE_FLAGS.concat(NUM_FIELDS).concat(['tags']);
+// Tags are stored pipe-separated ("duplicate|stale"); BSK is comma-separated.
+// Splitting either on the wrong character silently yields one fused value.
+const TAG_DELIM = '|';
+const tagsOf = r => s(r && r.tags).split(TAG_DELIM).map(t => t.trim()).filter(Boolean);
+// Normalises a Records tags filter. Returns null when the filter is inert.
+// Accepts the legacy plain-string form so filters saved before the multi-select
+// still work: those matched a substring, and keep doing so.
+function normTagFilter(v) {
+    if (v === undefined || v === null)
+        return null;
+    if (typeof v === 'string') {
+        const t = v.trim().toLowerCase();
+        return t ? { sel: [t], none: false, all: false, legacy: true } : null;
+    }
+    if (typeof v !== 'object')
+        return null;
+    const sel = (Array.isArray(v.sel) ? v.sel : []).map(x => s(x).trim().toLowerCase()).filter(Boolean);
+    const none = !!v.none;
+    return (sel.length || none) ? { sel, none, all: !!v.all, legacy: false } : null;
+}
+function tagFilterMatches(r, v) {
+    const f = normTagFilter(v);
+    if (!f)
+        return true;
+    const have = tagsOf(r).map(t => t.toLowerCase());
+    if (!have.length)
+        return f.none; // untagged: only "no tags" keeps it
+    if (!f.sel.length)
+        return false; // "no tags" alone excludes every tagged row
+    if (f.legacy)
+        return have.some(t => t.includes(f.sel[0]));
+    return f.all ? f.sel.every(t => have.includes(t)) : f.sel.some(t => have.includes(t));
+}
 const BSK_LEVELS = [
     { v: 'Level1', l: 'Level1 (Gr 1-4)' },
     { v: 'Level2', l: 'Level2 (Gr 5-7)' },
@@ -1842,6 +1875,79 @@ const PRESET_STORE = {
     async putFor(ukey, p) { await fbDb.ref('prefs/' + ukey + '/presets/' + p.id).set(packPreset(p)); },
     async delFor(ukey, id) { await fbDb.ref('prefs/' + ukey + '/presets/' + id).remove(); }
 };
+/* Tags filter for the Records header. The table body scrolls inside
+   overflow:auto, which clips an absolutely positioned panel, so the panel is
+   fixed and anchored to the button's measured position. */
+function TagFilter({ value, onChange, rows }) {
+    const [open, setOpen] = useState(false);
+    const [q, setQ] = useState('');
+    const [at, setAt] = useState(null);
+    const btn = useRef(null);
+    const index = useMemo(() => {
+        const m = new Map();
+        let untagged = 0;
+        for (const r of rows) {
+            const t = tagsOf(r);
+            if (!t.length) {
+                untagged++;
+                continue;
+            }
+            for (const x of t) {
+                const k = x.toLowerCase();
+                m.set(k, (m.get(k) || 0) + 1);
+            }
+        }
+        return { list: [...m.entries()].map(([tag, count]) => ({ tag, count }))
+                .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag)), untagged };
+    }, [rows]);
+    const f = normTagFilter(value);
+    const sel = f ? f.sel : [], none = f ? f.none : false, all = f ? f.all : false;
+    const emit = (nextSel, nextNone, nextAll) => onChange((!nextSel.length && !nextNone) ? '' : { sel: nextSel, none: nextNone, all: !!nextAll });
+    const toggleTag = t => emit(sel.includes(t) ? sel.filter(x => x !== t) : sel.concat([t]), none, all);
+    const shown = useMemo(() => {
+        const n = q.trim().toLowerCase();
+        return n ? index.list.filter(d => d.tag.includes(n)) : index.list;
+    }, [index, q]);
+    const label = !f ? 'All'
+        : (none && !sel.length) ? 'No tags'
+            : none ? sel.length + ' + none'
+                : sel.length === 1 ? sel[0]
+                    : sel.length + (all ? ' (all)' : ' any');
+    const show = () => {
+        const r = btn.current && btn.current.getBoundingClientRect();
+        if (r)
+            setAt({ left: Math.max(6, Math.min(r.left, window.innerWidth - 286)), top: r.bottom + 4 });
+        setOpen(true);
+    };
+    return (React.createElement("span", null,
+        React.createElement("button", { ref: btn, type: "button", className: "fi", title: f ? label : 'Filter by tags', style: { textAlign: 'left', color: f ? '#1d4ed8' : undefined, fontWeight: f ? 600 : undefined }, onClick: () => open ? setOpen(false) : show() },
+            label,
+            " ",
+            React.createElement("i", { className: "fas fa-caret-down" })),
+        open && (React.createElement("span", null,
+            React.createElement("div", { style: { position: 'fixed', inset: 0, zIndex: 60 }, onClick: () => setOpen(false) }),
+            React.createElement("div", { style: { position: 'fixed', left: (at ? at.left : 8), top: (at ? at.top : 8), width: 280, zIndex: 61 }, className: "bg-white border rounded-lg shadow-lg p-2" },
+                React.createElement("label", { className: "flex items-center gap-2 px-1 py-1.5 text-sm rounded hover:bg-gray-50" },
+                    React.createElement("input", { type: "checkbox", checked: none, onChange: e => emit(sel, e.target.checked, all) }),
+                    React.createElement("span", null, "No tags"),
+                    React.createElement("span", { className: "ml-auto text-xs text-gray-400" }, index.untagged)),
+                React.createElement("div", { className: "border-t my-1" }),
+                index.list.length > 10 &&
+                    React.createElement("input", { className: "form-input mb-1", placeholder: 'Search ' + index.list.length + ' tags…', value: q, onChange: e => setQ(e.target.value), autoFocus: true }),
+                React.createElement("div", { style: { maxHeight: 210, overflow: 'auto' } },
+                    shown.map(d => (React.createElement("label", { key: d.tag, className: "flex items-center gap-2 px-1 py-1 text-sm rounded hover:bg-gray-50" },
+                        React.createElement("input", { type: "checkbox", checked: sel.includes(d.tag), onChange: () => toggleTag(d.tag) }),
+                        React.createElement("span", { className: "truncate" }, d.tag),
+                        React.createElement("span", { className: "ml-auto text-xs text-gray-400" }, d.count)))),
+                    !shown.length && React.createElement("p", { className: "text-xs text-gray-500 px-1 py-2" }, index.list.length ? 'No tag matches that.' : 'No tags in this data yet.')),
+                sel.length > 1 && (React.createElement("div", { className: "flex items-center gap-2 border-t mt-1 pt-2 px-1 text-xs" },
+                    React.createElement("span", { className: "text-gray-500" }, "Match"),
+                    React.createElement("button", { type: "button", onClick: () => emit(sel, none, false), className: 'px-2 py-0.5 rounded border ' + (all ? 'bg-white' : 'bg-blue-600 text-white border-blue-600') }, "any"),
+                    React.createElement("button", { type: "button", onClick: () => emit(sel, none, true), className: 'px-2 py-0.5 rounded border ' + (all ? 'bg-blue-600 text-white border-blue-600' : 'bg-white') }, "all"))),
+                React.createElement("div", { className: "flex gap-2 border-t mt-1 pt-2" },
+                    React.createElement("button", { className: "btn btn-secondary btn-sm flex-1", onClick: () => { onChange(''); setQ(''); } }, "Clear"),
+                    React.createElement("button", { className: "btn btn-secondary btn-sm flex-1", onClick: () => setOpen(false) }, "Done")))))));
+}
 /* ============================= RECORDS VIEW ============================= */
 function RecordsView({ me, records, saveRecords }) {
     const [rawSearch, setRawSearch] = useState('');
@@ -1971,9 +2077,12 @@ function RecordsView({ me, records, saveRecords }) {
                     || s(r.Comments).toLowerCase().includes(q);
             });
         }
-        const active = Object.entries(colFilters).filter(([, v]) => s(v).trim() !== '');
+        const active = Object.entries(colFilters)
+            .filter(([k, v]) => k === 'tags' ? !!normTagFilter(v) : s(v).trim() !== '');
         if (active.length) {
             out = out.filter(r => active.every(([k, v]) => {
+                if (k === 'tags')
+                    return tagFilterMatches(r, v);
                 const cell = s(r[k]).toLowerCase();
                 const want = s(v).toLowerCase().trim();
                 if (k === 'BSK')
@@ -2095,7 +2204,7 @@ function RecordsView({ me, records, saveRecords }) {
                                 React.createElement("option", { value: "__no" }, "Unticked"),
                                 React.createElement("option", { value: "__unset" }, "Not set"))) : c === 'BSK' ? (React.createElement("select", { className: "fi", value: colFilters[c] || '', onChange: e => setF(c, e.target.value) },
                                 React.createElement("option", { value: "" }, "All"),
-                                BSK_LEVELS.map(o => React.createElement("option", { key: o.v, value: o.v }, o.l)))) : c === 'match_status' ? (React.createElement("select", { className: "fi", value: colFilters[c] || '', onChange: e => setF(c, e.target.value) },
+                                BSK_LEVELS.map(o => React.createElement("option", { key: o.v, value: o.v }, o.l)))) : c === 'tags' ? (React.createElement(TagFilter, { value: colFilters.tags, rows: scoped, onChange: v => setF('tags', v) })) : c === 'match_status' ? (React.createElement("select", { className: "fi", value: colFilters[c] || '', onChange: e => setF(c, e.target.value) },
                                 React.createElement("option", { value: "" }, "All"),
                                 STATUS_OPTIONS.map(o => React.createElement("option", { key: o, value: o }, o)))) : (React.createElement("input", { className: "fi", placeholder: "filter\u2026", value: colFilters[c] || '', onChange: e => setF(c, e.target.value) }))))))),
                     React.createElement("tbody", null,
@@ -2413,7 +2522,8 @@ const DARK_LABEL_ON = new Set(['#f2a600']); // label ink flips to near-black on 
 const INK_1 = '#191919', INK_2 = '#666666', GRIDLINE = '#e7e7e7', BASELINE = '#c2c2c2';
 const SEQ_HUE = '#257de0';
 const BLANK_LABEL = '(blank)';
-const MULTI_VALUE_FIELDS = ['tags', 'BSK'];
+const MULTI_DELIM = { tags: TAG_DELIM, BSK: ',' }; // tags are pipe-separated, BSK comma-separated
+const MULTI_VALUE_FIELDS = Object.keys(MULTI_DELIM);
 const fieldKind = f => MULTI_VALUE_FIELDS.includes(f) ? 'multi'
     : YN_FIELDS.includes(f) ? 'yn'
         : NUM_FIELDS.includes(f) ? 'num'
@@ -2427,7 +2537,7 @@ function valuesOf(r, f) {
     const raw = s(r[f]).trim();
     switch (fieldKind(f)) {
         case 'multi': {
-            const t = raw.split(',').map(x => x.trim()).filter(Boolean);
+            const t = raw.split(MULTI_DELIM[f] || ',').map(x => x.trim()).filter(Boolean);
             return t.length ? t : [BLANK_LABEL];
         }
         case 'yn': return [raw === '' ? BLANK_LABEL : (isYes(r[f]) ? 'Yes' : 'No')];
