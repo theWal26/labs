@@ -1138,7 +1138,7 @@ function App(){
         {view==='records' && <RecordsView me={me} records={records} saveRecords={saveRecords}/>}
         {view==='analytics' && <AnalyticsView me={me} records={records}/>}
         {view==='io' && <ImportExport me={me} records={records} saveRecords={saveRecords}/>}
-        {view==='groups' && isAdmin && <GroupsView records={records} saveRecords={saveRecords}/>}
+        {view==='groups' && isAdmin && <GroupsView me={me} records={records} saveRecords={saveRecords}/>}
         {view==='admin' && isAdmin && <AdminPanel me={me} users={users} refreshUsers={refreshUsers} records={records} saveRecords={saveRecords}/>}
       </main>
 
@@ -1454,6 +1454,299 @@ function ChangeLogPanel({log,onUndo,onClose}){
   );
 }
 
+/* ======================= SAVED FILTERS (PRESETS) =======================
+   Three lists per tab: presets the signed-in person saved for themselves,
+   presets an admin published for everyone, and — for admins only — every
+   other user's saved filters, which an admin can apply, rename, delete or
+   publish to everyone. Personal presets live under /prefs/<email-key>;
+   shared ones under /meta, which everyone reads and only admins write.
+   PRESET_STORE is the only part that differs between builds. */
+
+const newPresetId = () => 'p'+Date.now().toString(36)+Math.random().toString(36).slice(2,8);
+const emailFromKey = k => String(k||'').split(',').join('.');
+
+// The payload travels as a JSON string. Realtime Database keys may not contain
+// . $ # [ ] / and column names like "Sr. No." are full of dots; serialising
+// sidesteps key escaping, empty-object pruning and array/object coercion at once.
+const packPreset = p => ({
+  id:p.id, name:p.name, scope:p.scope, by:p.by||'', at:p.at||'',
+  data:JSON.stringify(p.data||{})
+});
+function unpackPreset(id,v){
+  if(!v||typeof v!=='object') return null;
+  let data={};
+  try{ data=JSON.parse(v.data||'{}')||{}; }catch(e){ data={}; }   // one bad row must not break the list
+  return {id, name:s(v.name)||'(unnamed)', scope:s(v.scope), by:s(v.by), at:s(v.at), data};
+}
+function presetsFromValue(v){
+  if(!v||typeof v!=='object') return [];
+  return Object.keys(v).map(k=>unpackPreset(k,v[k])).filter(Boolean)
+    .sort((a,b)=>a.name.localeCompare(b.name,undefined,{sensitivity:'base'}));
+}
+function presetError(e){
+  const m=(e&&(e.message||e.code))||String(e);
+  if(/permission|denied/i.test(m))
+    return 'Saved filters need the /prefs rule. Republish firebase/database.rules.json in the Firebase console, then reload.';
+  return m;
+}
+// A one-line description of what a stored filter actually does, so an admin can
+// tell two of someone else's presets apart without applying them.
+function describePreset(p){
+  const d=p.data||{};
+  const bits=[];
+  if(Array.isArray(d.rules)&&d.rules.length){
+    bits.push(d.rules.slice(0,3).map(r=>{
+      if(r.mode==='in'||r.mode==='notin')
+        return s(r.field)+(r.mode==='notin'?' ∉ ':' ∈ ')+(Array.isArray(r.values)?r.values.slice(0,3).join('/'):'');
+      return (r.mode==='exclude'?'not ':'')+s(r.field)+' '+s(r.op)+' '+s(r.value);
+    }).join('; '));
+    if(d.rules.length>3) bits.push('+'+(d.rules.length-3)+' more');
+  }
+  if(d.colFilters&&typeof d.colFilters==='object'){
+    const ks=Object.keys(d.colFilters).filter(k=>s(d.colFilters[k]).trim()!=='');
+    if(ks.length) bits.push(ks.slice(0,4).join(', ')+(ks.length>4?' +'+(ks.length-4):''));
+  }
+  if(s(d.search)) bits.push('search "'+s(d.search)+'"');
+  if(d.anyMode) bits.push('match any');
+  if(s(d.limit)) bits.push('cap '+s(d.limit));
+  if(s(d.groupBy)) bits.push('by '+s(d.groupBy));
+  return bits.join(' · ') || 'no filters — shows everything';
+}
+
+function PresetBar({scope,me,capture,apply,hint}){
+  const [mine,setMine]=useState([]);
+  const [shared,setShared]=useState([]);
+  const [others,setOthers]=useState([]);       // admin only: [{ukey,email,presets}]
+  const [open,setOpen]=useState(false);
+  const [naming,setNaming]=useState(false);
+  const [showOthers,setShowOthers]=useState(false);
+  const [name,setName]=useState('');
+  const [shareIt,setShareIt]=useState(false);
+  const [busy,setBusy]=useState(false);
+  const [err,setErr]=useState('');
+  const [note,setNote]=useState('');
+  const isAdmin=me.role==='admin';
+
+  const reload=async()=>{
+    try{
+      const [a,b]=await Promise.all([
+        PRESET_STORE.loadMine(me.email).catch(()=>null),
+        PRESET_STORE.loadShared().catch(()=>[])
+      ]);
+      if(a===null) throw new Error('permission_denied');
+      setMine(a.filter(p=>p.scope===scope));
+      setShared((b||[]).filter(p=>p.scope===scope));
+      if(isAdmin && PRESET_STORE.loadAll){
+        const all=await PRESET_STORE.loadAll().catch(()=>[]);
+        setOthers((all||[])
+          .filter(g=>String(g.email||'').toLowerCase()!==String(me.email||'').toLowerCase())
+          .map(g=>({...g,presets:g.presets.filter(p=>p.scope===scope)}))
+          .filter(g=>g.presets.length));
+      }
+      setErr('');
+    }catch(e){ setErr(presetError(e)); }
+  };
+  useEffect(()=>{ reload(); },[scope,me.email]);
+  useEffect(()=>{ if(!note) return; const t=setTimeout(()=>setNote(''),3500); return ()=>clearTimeout(t); },[note]);
+
+  const save=async()=>{
+    const nm=name.trim();
+    if(!nm){ setErr('Give the filter a name.'); return; }
+    setBusy(true); setErr('');
+    const p={id:newPresetId(),name:nm,scope,by:me.email,at:new Date().toISOString(),data:capture()};
+    try{
+      if(shareIt&&isAdmin) await PRESET_STORE.putShared(p);
+      else                 await PRESET_STORE.putMine(me.email,p);
+      setNaming(false); setName(''); setShareIt(false);
+      await reload();
+      setNote('Saved "'+nm+'"'+(shareIt&&isAdmin?' for everyone.':'.'));
+    }catch(e){ setErr(presetError(e)); }
+    setBusy(false);
+  };
+  const use=p=>{ apply(p.data); setOpen(false); setNote('Applied "'+p.name+'".'); };
+
+  const copyToMine=async p=>{
+    setBusy(true); setErr('');
+    try{
+      await PRESET_STORE.putMine(me.email,{...p,id:newPresetId(),by:me.email,
+        at:new Date().toISOString(),name:p.name+' (my copy)'});
+      await reload(); setNote('Copied to your filters — edit and re-save it as your own.');
+    }catch(e){ setErr(presetError(e)); }
+    setBusy(false);
+  };
+  const publish=async p=>{
+    if(!isAdmin) return;
+    if(!confirm('Publish "'+p.name+'" to everyone?\n\nAll users will see it in their Saved filters.')) return;
+    setBusy(true); setErr('');
+    try{
+      await PRESET_STORE.putShared({...p,id:newPresetId(),by:me.email,at:new Date().toISOString()});
+      await reload(); setNote('"'+p.name+'" published to everyone.');
+    }catch(e){ setErr(presetError(e)); }
+    setBusy(false);
+  };
+  const rename=async(p,where,ukey)=>{
+    const nm=prompt('Rename this filter',p.name);
+    if(nm===null) return;
+    const t=nm.trim(); if(!t){ setErr('A filter needs a name.'); return; }
+    setBusy(true); setErr('');
+    try{
+      const next={...p,name:t};
+      if(where==='shared')     await PRESET_STORE.putShared(next);
+      else if(where==='other') await PRESET_STORE.putFor(ukey,next);
+      else                     await PRESET_STORE.putMine(me.email,next);
+      await reload(); setNote('Renamed to "'+t+'".');
+    }catch(e){ setErr(presetError(e)); }
+    setBusy(false);
+  };
+  const remove=async(p,where,ukey,who)=>{
+    const warn = where==='shared' ? '\n\nThis removes it for everyone.'
+               : where==='other'  ? '\n\nThis deletes it from '+who+"'s own saved filters." : '';
+    if(!confirm('Delete "'+p.name+'"?'+warn)) return;
+    setBusy(true); setErr('');
+    try{
+      if(where==='shared')     await PRESET_STORE.delShared(p.id);
+      else if(where==='other') await PRESET_STORE.delFor(ukey,p.id);
+      else                     await PRESET_STORE.delMine(me.email,p.id);
+      await reload(); setNote('Deleted "'+p.name+'".');
+    }catch(e){ setErr(presetError(e)); }
+    setBusy(false);
+  };
+
+  const Row=({p,where,ukey,who})=>(
+    <div className="px-2 py-1.5 hover:bg-gray-50 rounded">
+      <div className="flex items-center gap-1">
+        <button className="flex-1 text-left text-sm truncate" title={'Apply: '+describePreset(p)} onClick={()=>use(p)}>
+          {p.name}
+        </button>
+        {where==='shared' && !isAdmin &&
+          <button className="btn btn-secondary btn-sm" title="Save an editable copy under your own filters"
+            disabled={busy} onClick={()=>copyToMine(p)}>Copy</button>}
+        {isAdmin && where!=='shared' &&
+          <button className="btn btn-secondary btn-sm" title="Publish a copy to everyone"
+            disabled={busy} onClick={()=>publish(p)}><i className="fas fa-share-nodes"></i></button>}
+        {(where!=='shared'||isAdmin) &&
+          <button className="btn btn-secondary btn-sm" title="Rename" disabled={busy}
+            onClick={()=>rename(p,where,ukey)}><i className="fas fa-pen"></i></button>}
+        {(where!=='shared'||isAdmin) &&
+          <button className="btn btn-secondary btn-sm" title="Delete" disabled={busy}
+            onClick={()=>remove(p,where,ukey,who)}><i className="fas fa-trash"></i></button>}
+      </div>
+      <div className="text-xs text-gray-400 truncate pl-1" title={describePreset(p)}>{describePreset(p)}</div>
+    </div>
+  );
+
+  const otherCount=others.reduce((a,g)=>a+g.presets.length,0);
+  const total=mine.length+shared.length;
+  return (
+    <div className="relative inline-block">
+      <div className="flex flex-wrap items-center gap-2">
+        <button className="btn btn-secondary btn-sm" onClick={()=>{setOpen(!open);setNaming(false);}}>
+          <i className="fas fa-bookmark mr-1"></i>Saved filters{total?' ('+total+')':''} <i className="fas fa-caret-down ml-1"></i>
+        </button>
+        <button className="btn btn-secondary btn-sm" onClick={()=>{setNaming(!naming);setOpen(false);setErr('');}}>
+          <i className="fas fa-plus mr-1"></i>Save current
+        </button>
+        {note && <span className="text-xs text-green-700">{note}</span>}
+      </div>
+
+      {naming && (
+        <div className="absolute z-40 mt-1 bg-white border rounded-lg shadow-lg p-3" style={{width:340}}>
+          <label className="lbl">Name this filter</label>
+          <input className="form-input" autoFocus value={name} onChange={e=>setName(e.target.value)}
+            placeholder="e.g. Fair Lawn — not yet reviewed"
+            onKeyDown={e=>{ if(e.key==='Enter') save(); if(e.key==='Escape') setNaming(false); }}/>
+          {isAdmin && (
+            <label className="flex items-start gap-2 text-sm mt-2">
+              <input type="checkbox" className="mt-0.5" checked={shareIt} onChange={e=>setShareIt(e.target.checked)}/>
+              <span>Publish to everyone<span className="block text-xs text-gray-500">
+                All users see it in their Saved filters. They can use it or copy it, but not change it.</span></span>
+            </label>
+          )}
+          {err && <p className="text-xs text-red-600 mt-2">{err}</p>}
+          <div className="flex gap-2 mt-3">
+            <button className="btn btn-primary btn-sm" disabled={busy} onClick={save}>
+              {busy?<span><span className="spinner"></span> Saving…</span>:'Save'}
+            </button>
+            <button className="btn btn-secondary btn-sm" onClick={()=>{setNaming(false);setErr('');}}>Cancel</button>
+          </div>
+          {hint && <p className="text-xs text-gray-500 mt-2">{hint}</p>}
+        </div>
+      )}
+
+      {open && (
+        <div className="absolute z-40 mt-1 bg-white border rounded-lg shadow-lg p-2 max-h-96 overflow-auto" style={{width:430}}>
+          {err && <p className="text-xs text-red-600 px-2 py-1">{err}</p>}
+          {!total && !otherCount && !err && <p className="text-sm text-gray-500 px-2 py-3">
+            Nothing saved yet. Set up the filters you want, then use <b>Save current</b>.</p>}
+
+          {shared.length>0 && (
+            <div className="mb-1">
+              <div className="text-xs uppercase tracking-wide text-gray-500 px-2 py-1">
+                {isAdmin?'Published to everyone':'From your admin'}
+              </div>
+              {shared.map(p=><Row key={p.id} p={p} where="shared"/>)}
+            </div>
+          )}
+          {mine.length>0 && (
+            <div>
+              <div className="text-xs uppercase tracking-wide text-gray-500 px-2 py-1 border-t mt-1 pt-2">My filters</div>
+              {mine.map(p=><Row key={p.id} p={p} where="mine"/>)}
+            </div>
+          )}
+
+          {isAdmin && otherCount>0 && (
+            <div className="border-t mt-1 pt-2">
+              <button className="w-full text-left text-xs uppercase tracking-wide text-gray-500 px-2 py-1"
+                onClick={()=>setShowOthers(!showOthers)}>
+                <i className={'fas fa-caret-'+(showOthers?'down':'right')+' mr-1'}></i>
+                Other users' filters ({otherCount})
+              </button>
+              {showOthers && others.map(g=>(
+                <div key={g.ukey} className="mb-1">
+                  <div className="text-xs text-gray-500 px-2 pt-1 font-medium">{g.email}</div>
+                  {g.presets.map(p=><Row key={p.id} p={p} where="other" ukey={g.ukey} who={g.email}/>)}
+                </div>
+              ))}
+              {showOthers && <p className="text-xs text-gray-400 px-2 pb-1">
+                Applying one loads it into your own view; it does not change theirs.</p>}
+            </div>
+          )}
+
+          <div className="border-t mt-2 pt-2 px-2">
+            <button className="btn btn-secondary btn-sm w-full" onClick={()=>setOpen(false)}>Close</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* Firebase backing. Personal presets are private to one account; an admin may
+   also read and write any account's, which is what powers the oversight list.
+   Shared presets live under /meta: everyone reads, only admins write. */
+const PRESET_STORE={
+  _mine:   email => fbDb.ref('prefs/'+emailKey(email)+'/presets'),
+  _shared: ()    => fbDb.ref('meta/presets'),
+  async loadMine(email){ return presetsFromValue((await PRESET_STORE._mine(email).once('value')).val()); },
+  async putMine(email,p){ await PRESET_STORE._mine(email).child(p.id).set(packPreset(p)); },
+  async delMine(email,id){ await PRESET_STORE._mine(email).child(id).remove(); },
+  async loadShared(){ return presetsFromValue((await PRESET_STORE._shared().once('value')).val()); },
+  async putShared(p){ await PRESET_STORE._shared().child(p.id).set(packPreset(p)); },
+  async delShared(id){ await PRESET_STORE._shared().child(id).remove(); },
+  // Admin only — the rules refuse this read to everyone else.
+  async loadAll(){
+    const v=(await fbDb.ref('prefs').once('value')).val()||{};
+    return Object.keys(v).map(ukey=>{
+      const presets=presetsFromValue(v[ukey]&&v[ukey].presets);
+      const named=presets.find(p=>p.by);
+      return {ukey, email:(named&&named.by)||emailFromKey(ukey), presets};
+    }).filter(g=>g.presets.length)
+      .sort((a,b)=>a.email.localeCompare(b.email));
+  },
+  async putFor(ukey,p){ await fbDb.ref('prefs/'+ukey+'/presets/'+p.id).set(packPreset(p)); },
+  async delFor(ukey,id){ await fbDb.ref('prefs/'+ukey+'/presets/'+id).remove(); }
+};
+
 /* ============================= RECORDS VIEW ============================= */
 function RecordsView({me,records,saveRecords}){
   const [rawSearch,setRawSearch]=useState('');
@@ -1465,6 +1758,18 @@ function RecordsView({me,records,saveRecords}){
   const [editing,setEditing]=useState(null);
   const [showCols,setShowCols]=useState(false);
   const [visible,setVisible]=useState(DEFAULT_VISIBLE);
+
+  // A saved filter here captures the whole view: what is filtered out, what is
+  // searched for, how rows are ordered and which columns are on screen.
+  const capturePreset=()=>({colFilters,search:rawSearch,sort,visible});
+  const applyPreset=d=>{
+    d=d||{};
+    setColFilters(d.colFilters&&typeof d.colFilters==='object'?d.colFilters:{});
+    const q=s(d.search); setRawSearch(q); setSearch(q);   // set both: the box and the debounced value
+    if(d.sort&&d.sort.key) setSort({key:d.sort.key,dir:d.sort.dir==='desc'?'desc':'asc'});
+    if(Array.isArray(d.visible)&&d.visible.length) setVisible(d.visible);
+    setPage(0);                                           // the current page may not exist in the new set
+  };
 
   // --- quick edit ---
   const [quickEdit,setQuickEdit]=useState(false);     // off by default: browsing is the common case
@@ -1628,6 +1933,10 @@ function RecordsView({me,records,saveRecords}){
   return (
     <div>
       <div className="bg-white rounded-lg shadow-sm p-4 mb-4">
+        <div className="flex flex-wrap items-center gap-2 mb-3 pb-3 border-b">
+          <PresetBar scope="records" me={me} capture={capturePreset} apply={applyPreset}
+            hint="Saves the column filters, the search box, the sort order and which columns are visible."/>
+        </div>
         <div className="flex flex-wrap gap-3 items-end">
           <div className="flex-1 min-w-64">
             <label className="lbl">Search (name, address, city, tags, comments)</label>
@@ -2414,6 +2723,20 @@ function AnalyticsView({me,records}){
   const reviewed=useMemo(()=>filtered.filter(r=>isYes(r[REVIEWED])).length,[filtered]);
   const dnv=useMemo(()=>filtered.filter(r=>isYes(r['Do Not Visit'])).length,[filtered]);
 
+  // A saved filter here covers the rules plus what the chart is broken down by.
+  const capturePreset=()=>({rules,groupBy,form});
+  const applyPreset=d=>{
+    d=d||{};
+    const list=Array.isArray(d.rules)?d.rules:[];
+    setRules(list.map(r=>({
+      field:s(r&&r.field),
+      mode:(r&&r.mode)==='notin'?'notin':'in',
+      values:Array.isArray(r&&r.values)?r.values.map(v=>s(v)):[]
+    })).filter(r=>r.field));
+    if(s(d.groupBy)) setGroupBy(s(d.groupBy));
+    if(['bars','donut','stack'].indexOf(d.form)>=0) setForm(d.form);
+  };
+
   const addRule=()=>setRules(rules.concat([{field:fields.includes('tags')?'tags':fields[0],mode:'in',values:[]}]));
   const patch=(i,v)=>setRules(rules.map((r,j)=>j===i?v:r));
   const drop=i=>setRules(rules.filter((_,j)=>j!==i));
@@ -2439,6 +2762,9 @@ function AnalyticsView({me,records}){
           <span className="text-xs" style={{color:INK_2}}>
             Every rule must hold (AND). Leave a rule with nothing selected and it is ignored.
           </span>
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            <PresetBar scope="analytics" me={me} capture={capturePreset} apply={applyPreset}
+              hint="Saves the rules and the chart's break-down field."/>
           <div className="ml-auto flex gap-2">
             <button className="btn btn-secondary btn-sm" onClick={addRule}><i className="fas fa-plus mr-1"></i>Add rule</button>
             {rules.length>0 && <button className="btn btn-secondary btn-sm" onClick={()=>setRules([])}>Reset</button>}
@@ -2894,7 +3220,7 @@ function Distribute({users,records,saveRecords}){
 }
 
 /* ============================= GROUPS / FOLDERS ============================= */
-function GroupsView({records,saveRecords}){
+function GroupsView({me,records,saveRecords}){
   const [rules,setRules]=useState([]);
   const [anyMode,setAnyMode]=useState(false);
   const [limit,setLimit]=useState('');
@@ -2910,6 +3236,23 @@ function GroupsView({records,saveRecords}){
   const [clearOthers,setClearOthers]=useState(false);
   const [busy,setBusy]=useState('');
   const [msg,setMsg]=useState('');
+
+  // A saved filter here covers the rule set and how rules combine — not the
+  // grouping, naming or print settings further down, which are per-run choices.
+  const capturePreset=()=>({rules:rules.map(({key,...rest})=>rest),anyMode,limit});
+  const applyPreset=d=>{
+    d=d||{};
+    const list=Array.isArray(d.rules)?d.rules:[];
+    setRules(list.map((r,i)=>({
+      key:Date.now()+i+Math.random(),        // regenerated: saved keys would collide with live ones
+      field:s(r.field)||'City', op:s(r.op)||'contains',
+      value:s(r.value), value2:s(r.value2),
+      mode:r.mode==='exclude'?'exclude':'include'
+    })));
+    setAnyMode(!!d.anyMode);
+    setLimit(s(d.limit).replace(/[^0-9]/g,''));
+    setFolders(null);                        // any preview on screen no longer matches these rules
+  };
 
   const columns=useMemo(()=>{
     const extra=new Set();
@@ -3096,7 +3439,11 @@ function GroupsView({records,saveRecords}){
             <h2 className="font-bold">1. Choose which records to group</h2>
             <p className="text-sm text-gray-600">Include rules narrow the set; exclude rules remove from it.</p>
           </div>
-          <button className="btn btn-secondary btn-sm" onClick={addRule}><i className="fas fa-plus mr-1"></i>Add rule</button>
+          <div className="flex flex-wrap items-center gap-2">
+            <PresetBar scope="groups" me={me} capture={capturePreset} apply={applyPreset}
+              hint="Saves the rules and the any/all choice — not the folder size, naming or print settings."/>
+            <button className="btn btn-secondary btn-sm" onClick={addRule}><i className="fas fa-plus mr-1"></i>Add rule</button>
+          </div>
         </div>
 
         {rules.length===0 && <p className="text-sm text-gray-400 mb-3">No rules — all {records.length} records will be grouped.</p>}
